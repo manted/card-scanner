@@ -211,19 +211,16 @@
         border-bottom: 1px solid var(--border); font-size: 15px;
       }
       .saved-list .tick { color: var(--accent); font-weight: 800; }
-      details.deploy {
+      details.about {
         margin-top: 34px; border-top: 1px solid var(--border); padding-top: 6px;
       }
-      details.deploy summary {
+      details.about summary {
         cursor: pointer; font-weight: 700; padding: 10px 2px; min-height: 44px;
         display: flex; align-items: center;
       }
-      details.deploy .body { color: var(--dim); font-size: 14.5px; line-height: 1.75; padding: 0 2px 8px; }
-      details.deploy code {
-        background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
-        padding: 1px 6px; font-size: 13.5px; color: var(--text); word-break: break-all;
-      }
-      details.deploy a { color: var(--accent); }
+      details.about .body { color: var(--dim); font-size: 14.5px; line-height: 1.75; padding: 0 2px 8px; }
+      details.about .body p { margin: 0 0 10px; }
+      details.about .body p:last-child { margin-bottom: 0; }
       .hidden { display: none !important; }
       .drag-over { outline: 3px dashed var(--accent); outline-offset: -10px; }
       /* Long-press must reach the image itself (iOS "Save to Photos"),
@@ -419,11 +416,11 @@
         </div>
       </div>
 
-      <details class="deploy">
-        <summary>Deploy this page for everyone</summary>
+      <details class="about">
+        <summary>How it works</summary>
         <div class="body">
-          <p>This is a single-file web page with no backend and no login. Upload <code>index.html</code> to a GitHub repository and turn on GitHub Pages under Settings → Pages to get a link anyone can open; Netlify, Vercel or Heroku static hosting work the same way. HTTPS is required — the camera and model cache depend on it — and GitHub Pages provides it.</p>
-          <p>The corner-detection model (U2NetP, 4.6MB) downloads from Hugging Face on first use and is cached on the visitor's phone; photos are only ever processed in the visitor's own browser. To self-host completely, download <a href="https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/main/onnx/model.onnx">u2netp.onnx</a>, rename it, and put it next to <code>index.html</code> — the page will prefer it. Card-name recognition (Tesseract.js) likewise loads from a CDN only at the naming step; if it recognises nothing, the auto-generated filename is used and saving is unaffected.</p>
+          <p>Lay a card flat on a plain surface and take a photo. Its corners are detected automatically, then the card is straightened and cropped into a clean image — drag any corner to fine-tune it before you name the card and save it to your photos. Scan one card after another, and tell different signed copies of the same card apart in the name.</p>
+          <p>Everything happens in your browser: photos never leave your device, and no account is needed.</p>
         </div>
       </details>
       <noscript><p class="error">This tool needs JavaScript enabled to find corners and crop.</p></noscript>
