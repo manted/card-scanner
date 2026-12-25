@@ -1,0 +1,2561 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Photograph a trading card, auto-detect its corners, straighten and crop it to a clean card image, name it, and save it to your photos. Photos are processed in your browser only, never uploaded." />
+    <link rel="icon" href="data:," />
+    <title>Card Scanner</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #e9efe7;
+        --surface: #f7f5ec;
+        --text: #17251d;
+        --dim: #5d7163;
+        --border: #cfd8c9;
+        --accent: #a97a1f;
+        --on-accent: #fffaf0;
+        --felt: #1d3328;
+        --gold: #d9a441;
+        --danger: #b3261e;
+        --radius: 14px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1512;
+          --surface: #14221b;
+          --text: #f0ead9;
+          --dim: #9db3a8;
+          --border: #26382e;
+          --accent: #d9a441;
+          --on-accent: #1c1503;
+          --felt: #12211c;
+          --danger: #f2b8b5;
+        }
+      }
+      * { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+      }
+      .wrap { max-width: 600px; margin: 0 auto; padding: 0 16px 40px; }
+      header {
+        display: flex; align-items: baseline; gap: 10px;
+        padding: 18px 2px 6px;
+      }
+      header h1 {
+        font-family: "Songti SC", "STSong", "Noto Serif SC", serif;
+        font-size: 24px; margin: 0; letter-spacing: 0.02em;
+      }
+      .session-count {
+        margin-left: auto; font-size: 14px; color: var(--dim); white-space: nowrap;
+      }
+      .session-count strong { color: var(--accent); font-size: 17px; }
+      .lede { color: var(--dim); line-height: 1.65; margin: 6px 2px 18px; font-size: 15px; }
+      button {
+        font: inherit; cursor: pointer; border: none; background: none; color: inherit;
+        min-height: 44px; -webkit-tap-highlight-color: transparent;
+      }
+      button:disabled { opacity: 0.55; cursor: default; }
+      .btn-primary {
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+        width: 100%; padding: 16px 20px; border-radius: 999px;
+        background: var(--accent); color: var(--on-accent);
+        font-size: 19px; font-weight: 700;
+        box-shadow: 0 6px 18px rgba(0,0,0,0.18);
+      }
+      .btn-primary:active { transform: translateY(1px); }
+      .btn-secondary {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        width: 100%; padding: 13px 18px; border-radius: 999px;
+        background: var(--surface); border: 1px solid var(--border);
+        font-size: 16px; font-weight: 600;
+      }
+      .btn-felt {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        width: 100%; padding: 14px 18px; border-radius: 999px;
+        background: var(--felt); color: #f5f1e8; font-size: 17px; font-weight: 700;
+      }
+      .btn-row { display: flex; gap: 10px; }
+      .btn-row > * { flex: 1; }
+      .btn-chip {
+        padding: 10px 8px; border-radius: 999px; font-size: 15px; font-weight: 600;
+        background: var(--surface); border: 1px solid var(--border);
+        display: flex; align-items: center; justify-content: center; gap: 6px;
+      }
+      .stack { display: flex; flex-direction: column; gap: 12px; }
+      .steps {
+        display: flex; gap: 8px; margin: 22px 0 4px; padding: 0; list-style: none;
+      }
+      .steps li {
+        flex: 1; background: var(--surface); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 12px 10px; font-size: 13.5px; line-height: 1.55;
+      }
+      .steps b { display: block; font-size: 15px; margin-bottom: 3px; color: var(--accent); }
+      .fineprint { color: var(--dim); font-size: 13.5px; line-height: 1.65; margin: 14px 2px 0; }
+      .notice {
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 12px 14px; line-height: 1.6; font-size: 15px;
+      }
+      .notice:empty { display: none; }
+      .error { color: var(--danger); font-size: 14.5px; line-height: 1.6; }
+      .error:empty { display: none; }
+
+      /* ---- corner editor ---- */
+      .editor-wrap {
+        position: relative; margin: 6px auto 0;
+        width: min(100%, calc(58dvh * var(--ar, 0.75)));
+      }
+      .editor {
+        position: relative; width: 100%; aspect-ratio: var(--ar, 0.75);
+        border-radius: 16px; overflow: hidden; background: #000;
+        box-shadow: 0 14px 34px rgba(0,0,0,0.28);
+        touch-action: none; user-select: none; -webkit-user-select: none;
+      }
+      .editor img.photo {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        pointer-events: none;
+      }
+      .editor svg.quad { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+      .handle {
+        position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px;
+        border-radius: 50%; display: flex; align-items: center; justify-content: center;
+        touch-action: none; padding: 0;
+      }
+      .handle .dot {
+        width: 26px; height: 26px; border-radius: 50%;
+        border: 3px solid var(--gold); background: rgba(0,0,0,0.4);
+        box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+        pointer-events: none;
+      }
+      .handle.dragging .dot { width: 30px; height: 30px; background: rgba(217,164,65,0.55); }
+      .loupe {
+        position: absolute; z-index: 30; width: 152px; height: 152px;
+        border-radius: 50%; border: 3px solid var(--gold); background-color: #000;
+        background-repeat: no-repeat; overflow: hidden; pointer-events: none;
+        box-shadow: 0 16px 40px rgba(0,0,0,0.55);
+      }
+      .loupe svg { position: absolute; inset: 0; }
+      .loupe .cross-v, .loupe .cross-h { position: absolute; background: rgba(255,255,255,0.85); box-shadow: 0 0 3px rgba(0,0,0,0.9); }
+      .loupe .cross-v { left: 50%; top: 0; width: 1px; height: 100%; transform: translateX(-50%); }
+      .loupe .cross-h { left: 0; top: 50%; height: 1px; width: 100%; transform: translateY(-50%); }
+      .loupe .ring {
+        position: absolute; left: 50%; top: 50%; width: 15px; height: 15px;
+        transform: translate(-50%,-50%); border-radius: 50%;
+        border: 2px solid var(--gold); box-shadow: 0 0 4px rgba(0,0,0,0.9);
+      }
+      .loupe .zoom-tag {
+        position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+        background: rgba(0,0,0,0.65); color: #f5f1e8; font-size: 11px; font-weight: 600;
+        padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+      }
+      .detecting {
+        position: absolute; inset: 0; z-index: 20;
+        display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+        padding: 18px; gap: 12px;
+        background: linear-gradient(to top, rgba(5,12,9,0.82), rgba(5,12,9,0.05) 55%);
+        color: #f5f1e8; text-align: center;
+      }
+      .detecting .status { font-size: 16px; font-weight: 600; line-height: 1.55; }
+      .progress {
+        width: min(320px, 85%); height: 8px; border-radius: 999px;
+        background: rgba(255,255,255,0.25); overflow: hidden;
+      }
+      .progress > div { height: 100%; width: 0%; background: var(--gold); border-radius: 999px; transition: width 0.25s ease; }
+      .progress.indeterminate > div { width: 40% !important; animation: slide 1.2s ease-in-out infinite alternate; }
+      @keyframes slide { from { margin-left: 0; } to { margin-left: 60%; } }
+      .scanline {
+        position: absolute; left: 0; width: 100%; height: 2px; top: 8%;
+        background: var(--gold); box-shadow: 0 0 18px 4px rgba(217,164,65,0.7);
+        animation: scan 1.6s ease-in-out infinite alternate; pointer-events: none;
+      }
+      @keyframes scan { from { top: 6%; } to { top: 92%; } }
+      @media (prefers-reduced-motion: reduce) {
+        .scanline, .progress.indeterminate > div { animation: none; }
+      }
+      .btn-skip {
+        padding: 9px 18px; border-radius: 999px; font-size: 15px; font-weight: 600;
+        background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.45); color: #f5f1e8;
+      }
+      .adjust-tools { margin-top: 14px; }
+      .preview-row { display: flex; gap: 14px; align-items: flex-start; margin-top: 14px; }
+      .preview-row img {
+        width: 84px; aspect-ratio: 750 / 1050; object-fit: cover;
+        border-radius: 8px; box-shadow: 0 6px 16px rgba(0,0,0,0.25); background: var(--felt);
+      }
+      .preview-row .notice { flex: 1; }
+
+      /* ---- label / done ---- */
+      .card-preview {
+        display: block; width: min(320px, 72vw); aspect-ratio: 750 / 1050;
+        object-fit: cover; margin: 10px auto 4px; border-radius: 14px;
+        box-shadow: 0 18px 40px rgba(0,0,0,0.32); background: var(--felt);
+      }
+      label.field-label { display: block; font-weight: 700; margin: 18px 2px 8px; font-size: 16px; }
+      input[type="text"] {
+        width: 100%; font: inherit; font-size: 18px; padding: 14px 16px;
+        border-radius: var(--radius); border: 1.5px solid var(--border);
+        background: var(--surface); color: var(--text); min-height: 52px;
+      }
+      input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .filename { color: var(--dim); font-size: 14px; margin: 8px 2px 0; line-height: 1.6; word-break: break-all; }
+      .saved-list { margin: 16px 0 0; padding: 0; list-style: none; }
+      .saved-list li {
+        display: flex; align-items: center; gap: 9px; padding: 9px 4px;
+        border-bottom: 1px solid var(--border); font-size: 15px;
+      }
+      .saved-list .tick { color: var(--accent); font-weight: 800; }
+      details.deploy {
+        margin-top: 34px; border-top: 1px solid var(--border); padding-top: 6px;
+      }
+      details.deploy summary {
+        cursor: pointer; font-weight: 700; padding: 10px 2px; min-height: 44px;
+        display: flex; align-items: center;
+      }
+      details.deploy .body { color: var(--dim); font-size: 14.5px; line-height: 1.75; padding: 0 2px 8px; }
+      details.deploy code {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+        padding: 1px 6px; font-size: 13.5px; color: var(--text); word-break: break-all;
+      }
+      details.deploy a { color: var(--accent); }
+      .hidden { display: none !important; }
+      .drag-over { outline: 3px dashed var(--accent); outline-offset: -10px; }
+      /* Long-press must reach the image itself (iOS "Save to Photos"),
+         so the callout stays enabled on every saveable preview — but
+         text selection is off, so pressing on the card's printed text
+         does not turn into Live Text selection instead of the save menu. */
+      .card-preview, .save-overlay img {
+        -webkit-touch-callout: default;
+        -webkit-user-select: none; user-select: none;
+        -webkit-user-drag: none;
+      }
+      /* Secondary text-link actions (download, back, long-press fallback):
+         present but quiet, so the one-tap save button stays primary. */
+      .btn-link {
+        display: block; width: 100%; padding: 10px 8px; min-height: 44px;
+        font-size: 15px; font-weight: 600; color: var(--dim);
+        text-decoration: underline; text-underline-offset: 3px;
+        text-align: center;
+      }
+      .btn-row .btn-link { width: auto; }
+      .btn-fallback { color: var(--accent); }
+      .btn-fallback.fallback-highlight {
+        color: var(--on-accent); background: var(--accent);
+        border-radius: 999px; text-decoration: none; font-weight: 700;
+      }
+      .save-overlay .btn-link { color: #c9d6cc; }
+      .ocr-note { color: var(--dim); font-size: 13.5px; line-height: 1.6; margin: 6px 2px 0; }
+      .ocr-note:empty { display: none; }
+      /* ---- long-press save fallback (always works on iOS) ---- */
+      .save-overlay {
+        position: fixed; inset: 0; z-index: 60; overflow-y: auto;
+        background: rgba(5, 12, 9, 0.94); color: #f5f1e8;
+        padding: 22px 16px calc(22px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+      }
+      .save-overlay .hint {
+        text-align: center; font-size: 19px; font-weight: 700; line-height: 1.6;
+        margin: 4px auto 6px; max-width: 480px;
+      }
+      .save-overlay .hint small {
+        display: block; font-size: 14px; font-weight: 400; color: #c9d6cc; margin-top: 4px;
+      }
+      .save-overlay img {
+        display: block; width: min(420px, 88vw); aspect-ratio: 750 / 1050;
+        object-fit: cover; margin: 14px auto; border-radius: 14px;
+        box-shadow: 0 18px 44px rgba(0,0,0,0.55); background: var(--felt);
+      }
+      .save-overlay .stack { max-width: 480px; margin: 0 auto; }
+      .save-overlay .btn-secondary { background: transparent; border-color: rgba(245,241,232,0.4); color: #f5f1e8; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="app">
+      <header>
+        <h1>Card Scanner</h1>
+        <div class="session-count" id="session-count"></div>
+      </header>
+
+      <!-- 1. pick -->
+      <section id="stage-pick">
+        <p class="lede">Lay a card flat and take a photo. The corners are found automatically and the card is straightened into a clean image. Give it a name and save it to your photos — for different signed copies of the same card, just tell them apart in the name.</p>
+        <div class="stack">
+          <button class="btn-primary" id="btn-camera">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Take a photo
+          </button>
+          <button class="btn-secondary" id="btn-album">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            Choose from album
+          </button>
+        </div>
+        <p class="fineprint"><strong>Tip: lay the card flat on a plain surface for the most accurate corners.</strong></p>
+        <ol class="steps">
+          <li><b>1 · Photo</b>Card flat, filling the frame. A clean background works best.</li>
+          <li><b>2 · Corners</b>Found automatically. Drag to fine-tune, with a magnifier.</li>
+          <li><b>3 · Name &amp; save</b>Save to your photos, then straight on to the next card.</li>
+        </ol>
+        <p class="fineprint">Detection runs in your phone's browser — photos are never uploaded. The first use downloads a 4.6MB detection model, which is then cached. On a computer you can also drag a photo onto this page.</p>
+        <p class="error" id="pick-error" role="alert"></p>
+      </section>
+
+      <!-- 2. adjust -->
+      <section id="stage-adjust" class="hidden">
+        <div class="editor-wrap" id="editor-wrap">
+          <div class="editor" id="editor">
+            <img class="photo" id="editor-photo" alt="Your card photo" draggable="false" />
+            <svg class="quad" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              <polygon id="quad-poly" fill="rgba(217,164,65,0.12)" stroke="#d9a441" stroke-width="2" vector-effect="non-scaling-stroke" points="" />
+            </svg>
+            <div id="handles"></div>
+            <div class="detecting hidden" id="detecting">
+              <div class="scanline" aria-hidden="true"></div>
+              <div class="status" id="detect-status">Finding the corners…</div>
+              <div class="progress indeterminate" id="detect-progress"><div id="detect-progress-bar"></div></div>
+              <button class="btn-skip" id="btn-skip-detect">Skip — I'll drag the corners</button>
+            </div>
+          </div>
+          <div class="loupe hidden" id="loupe" aria-hidden="true">
+            <svg id="loupe-svg" width="152" height="152" viewBox="0 0 152 152">
+              <polygon id="loupe-poly" fill="rgba(217,164,65,0.10)" stroke="#d9a441" stroke-width="2" points="" />
+            </svg>
+            <div class="cross-v"></div>
+            <div class="cross-h"></div>
+            <div class="ring"></div>
+            <div class="zoom-tag">3× zoom</div>
+          </div>
+        </div>
+
+        <div class="preview-row">
+          <img id="warp-preview" alt="Crop preview" draggable="false" />
+          <p class="notice" id="adjust-notice"></p>
+        </div>
+
+        <div class="btn-row adjust-tools">
+          <button class="btn-chip" id="btn-tighten">Tighten frame</button>
+          <button class="btn-chip" id="btn-widen">Widen frame</button>
+          <button class="btn-chip" id="btn-rotate">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            Rotate
+          </button>
+        </div>
+        <div class="stack" style="margin-top:12px">
+          <button class="btn-primary" id="btn-to-label">Corners look right — name &amp; save</button>
+          <button class="btn-secondary" id="btn-retake">Retake this photo</button>
+        </div>
+      </section>
+
+      <!-- 3. label -->
+      <section id="stage-label" class="hidden">
+        <img class="card-preview" id="label-preview" alt="Cropped card" draggable="false" />
+        <label class="field-label" for="label-input">Card name (optional)</label>
+        <input type="text" id="label-input" placeholder="e.g. Brainstorm (signed A)" autocomplete="off" enterkeyhint="done" maxlength="80" />
+        <p class="ocr-note" id="ocr-note"></p>
+        <p class="filename" id="filename-preview"></p>
+        <p class="error" id="label-error" role="alert"></p>
+        <div class="stack" style="margin-top:16px">
+          <button class="btn-primary" id="btn-save-photos">Save to Photos</button>
+          <button class="btn-felt" id="btn-save-next"></button>
+          <div class="btn-row">
+            <button class="btn-link" id="btn-save-download">Download image</button>
+            <button class="btn-link" id="btn-back-adjust">Back to corners</button>
+          </div>
+          <button class="btn-link btn-fallback" id="btn-longpress">Share sheet didn't appear? Long-press to save</button>
+        </div>
+        <p class="fineprint" id="save-note"></p>
+      </section>
+
+      <!-- 4. done -->
+      <section id="stage-done" class="hidden">
+        <img class="card-preview" id="done-preview" alt="Card just saved" draggable="false" />
+        <p class="notice" id="done-notice" style="margin-top:16px"></p>
+        <div class="stack" style="margin-top:14px">
+          <button class="btn-primary" id="btn-next-card">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Take next photo
+          </button>
+          <button class="btn-secondary" id="btn-done-album">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            Choose from album
+          </button>
+          <div class="btn-row">
+            <button class="btn-felt" id="btn-done-photos">Save to Photos again</button>
+            <button class="btn-secondary" id="btn-done-download">Download again</button>
+          </div>
+          <button class="btn-link btn-fallback" id="btn-done-longpress">Share sheet didn't appear? Long-press to save</button>
+        </div>
+        <ul class="saved-list" id="saved-list"></ul>
+      </section>
+
+      <!-- long-press save fallback (secondary route only) -->
+      <div class="save-overlay hidden" id="save-overlay" role="dialog" aria-modal="true" aria-label="Long-press the image to save it to your photos">
+        <p class="hint">Long-press the image → Save to Photos
+          <small>Press and hold on the artwork or the border — pressing on the card's printed text may select text instead.</small>
+          <small id="save-overlay-caption"></small>
+        </p>
+        <img id="save-overlay-img" alt="Cropped card — long-press to save to your photos" draggable="false" />
+        <div class="stack">
+          <button class="btn-primary" id="btn-overlay-done">Saved — take next photo</button>
+          <button class="btn-secondary" id="btn-overlay-album">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+            Choose from album
+          </button>
+          <button class="btn-link" id="btn-overlay-close">Back</button>
+        </div>
+      </div>
+
+      <details class="deploy">
+        <summary>Deploy this page for everyone</summary>
+        <div class="body">
+          <p>This is a single-file web page with no backend and no login. Upload <code>index.html</code> to a GitHub repository and turn on GitHub Pages under Settings → Pages to get a link anyone can open; Netlify, Vercel or Heroku static hosting work the same way. HTTPS is required — the camera and model cache depend on it — and GitHub Pages provides it.</p>
+          <p>The corner-detection model (U2NetP, 4.6MB) downloads from Hugging Face on first use and is cached on the visitor's phone; photos are only ever processed in the visitor's own browser. To self-host completely, download <a href="https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/main/onnx/model.onnx">u2netp.onnx</a>, rename it, and put it next to <code>index.html</code> — the page will prefer it. Card-name recognition (Tesseract.js) likewise loads from a CDN only at the naming step; if it recognises nothing, the auto-generated filename is used and saving is unaffected.</p>
+        </div>
+      </details>
+      <noscript><p class="error">This tool needs JavaScript enabled to find corners and crop.</p></noscript>
+    </div>
+
+    <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden" />
+    <input type="file" id="album-input" accept="image/*" class="hidden" />
+    <script>
+    "use strict";
+    /* Card Scanner (public version)
+       Single-file, front-end only: photo -> in-browser model finds the
+       corners -> drag to fine-tune (magnifier) -> perspective-straighten
+       to 750x1050 -> name -> save to Photos / download -> next card.
+       Photos never leave the phone; no account, no backend. */
+
+    var CARD_W = 750, CARD_H = 1050;
+    var MODEL_SIZE = 320;
+    var MODEL_BYTES = 4574861;
+    // Prefer a self-hosted model file next to this page; else Hugging Face.
+    var MODEL_URLS = [
+      "u2netp.onnx",
+      "https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/main/onnx/model.onnx"
+    ];
+    var ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
+    var OPENCV_URL = "https://docs.opencv.org/4.10.0/opencv.js";
+    var DEFAULT_QUAD = [
+      { x: 0.14, y: 0.08 }, { x: 0.86, y: 0.08 },
+      { x: 0.86, y: 0.92 }, { x: 0.14, y: 0.92 }
+    ];
+
+    function $(id) { return document.getElementById(id); }
+    function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+
+    /* ---------------- quad helpers ---------------- */
+
+    // Scale a quad about its centroid. factor < 1 pulls every edge inward.
+    function scaleQuad(quad, factor) {
+      var cx = 0, cy = 0, i;
+      for (i = 0; i < 4; i++) { cx += quad[i].x; cy += quad[i].y; }
+      cx /= 4; cy /= 4;
+      return quad.map(function (p) {
+        return { x: clamp01(cx + (p.x - cx) * factor), y: clamp01(cy + (p.y - cy) * factor) };
+      });
+    }
+
+    function quadIsLandscape(quad, imgW, imgH) {
+      function dist(a, b) { return Math.hypot((a.x - b.x) * imgW, (a.y - b.y) * imgH); }
+      return dist(quad[0], quad[1]) > dist(quad[1], quad[2]);
+    }
+
+    function quadAreaShare(quad) {
+      var a2 = 0;
+      for (var i = 0; i < 4; i++) {
+        var a = quad[i], b = quad[(i + 1) % 4];
+        a2 += a.x * b.y - b.x * a.y;
+      }
+      return Math.abs(a2) / 2;
+    }
+
+    // Order 4 points TL, TR, BR, BL (image coords, y down).
+    function orderQuad(pts) {
+      var cx = 0, cy = 0, i;
+      for (i = 0; i < 4; i++) { cx += pts[i].x; cy += pts[i].y; }
+      cx /= 4; cy /= 4;
+      var sorted = pts.slice().sort(function (a, b) {
+        return Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx);
+      });
+      var i0 = 0;
+      for (i = 1; i < 4; i++) {
+        if (sorted[i].x + sorted[i].y < sorted[i0].x + sorted[i0].y) i0 = i;
+      }
+      var rot = sorted.slice(i0).concat(sorted.slice(0, i0));
+      var a2 = 0;
+      for (i = 0; i < 4; i++) {
+        var a = rot[i], b = rot[(i + 1) % 4];
+        a2 += a.x * b.y - b.x * a.y;
+      }
+      if (a2 < 0) return [rot[0], rot[3], rot[2], rot[1]];
+      return rot;
+    }
+
+    /* ---------------- binary blob -> quad candidate ----------------
+       The segmentation model alone is not trustworthy for every card:
+       on a white-bordered card it can segment the artwork and text box
+       and treat the pale frame as background, so the top corners land
+       well inside the card. Detection therefore builds several quad
+       candidates (model mask at two thresholds, brightness split,
+       edge-filled interior) and scores them against the card's known
+       63:88 aspect ratio, the strength of the photo edges along each
+       side, and agreement with the model mask. The winner is then
+       snapped onto the strongest nearby photo edges, side by side,
+       intersecting the fitted side lines to extrapolate the corners
+       even where the mask corner was rounded or cut off. */
+
+    // Largest 4-connected component of a binary grid.
+    function labelComponents(bin, w, h) {
+      var label = new Int32Array(w * h).fill(-1);
+      var sizes = [], starts = [], stack = [], i;
+      for (i = 0; i < w * h; i++) {
+        if (!bin[i] || label[i] !== -1) continue;
+        var id = sizes.length, count = 0;
+        stack.length = 0;
+        stack.push(i);
+        label[i] = id;
+        while (stack.length) {
+          var p = stack.pop();
+          count++;
+          var x = p % w, y = (p / w) | 0;
+          if (x > 0 && bin[p - 1] && label[p - 1] === -1) { label[p - 1] = id; stack.push(p - 1); }
+          if (x < w - 1 && bin[p + 1] && label[p + 1] === -1) { label[p + 1] = id; stack.push(p + 1); }
+          if (y > 0 && bin[p - w] && label[p - w] === -1) { label[p - w] = id; stack.push(p - w); }
+          if (y < h - 1 && bin[p + w] && label[p + w] === -1) { label[p + w] = id; stack.push(p + w); }
+        }
+        sizes.push(count);
+        starts.push(i);
+      }
+      return { label: label, sizes: sizes, starts: starts };
+    }
+
+    function largestComponent(bin, w, h) {
+      var lab = labelComponents(bin, w, h);
+      if (!lab.sizes.length) return null;
+      var best = 0, i;
+      for (i = 1; i < lab.sizes.length; i++) {
+        if (lab.sizes[i] > lab.sizes[best]) best = i;
+      }
+      var grid = new Uint8Array(w * h);
+      for (i = 0; i < w * h; i++) if (lab.label[i] === best) grid[i] = 1;
+      return { grid: grid, count: lab.sizes[best], start: lab.starts[best] };
+    }
+
+    // Moore-Neighbor boundary tracing (8-connected, clockwise).
+    function traceBoundary(grid, w, h, start) {
+      var DIRS = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+      function at(x, y) { return x >= 0 && x < w && y >= 0 && y < h && grid[y * w + x] === 1; }
+      var sx = start % w, sy = (start / w) | 0;
+      var contour = [{ x: sx, y: sy }];
+      var cx = sx, cy = sy, backDir = 6;
+      var maxSteps = w * h * 2;
+      for (var step = 0; step < maxSteps; step++) {
+        var found = -1, k;
+        for (k = 1; k <= 8; k++) {
+          var d = (backDir + k) % 8;
+          if (at(cx + DIRS[d][0], cy + DIRS[d][1])) { found = d; break; }
+        }
+        if (found === -1) break;
+        var nx = cx + DIRS[found][0], ny = cy + DIRS[found][1];
+        var prevD = (found + 7) % 8;
+        var bgx = cx + DIRS[prevD][0], bgy = cy + DIRS[prevD][1];
+        backDir = -1;
+        for (k = 0; k < 8; k++) {
+          if (DIRS[k][0] === bgx - nx && DIRS[k][1] === bgy - ny) { backDir = k; break; }
+        }
+        cx = nx; cy = ny;
+        if (cx === sx && cy === sy) break;
+        contour.push({ x: cx, y: cy });
+      }
+      return contour;
+    }
+
+    function morphClose(bin, w, h, r) { return erode(dilate(bin, w, h, r), w, h, r); }
+    function dilate(bin, w, h, r) {
+      var tmp = new Uint8Array(w * h), out = new Uint8Array(w * h), x, y, k, v;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        v = 0;
+        for (k = -r; k <= r && !v; k++) {
+          var xx = x + k;
+          if (xx >= 0 && xx < w && bin[y * w + xx]) v = 1;
+        }
+        tmp[y * w + x] = v;
+      }
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        v = 0;
+        for (k = -r; k <= r && !v; k++) {
+          var yy = y + k;
+          if (yy >= 0 && yy < h && tmp[yy * w + x]) v = 1;
+        }
+        out[y * w + x] = v;
+      }
+      return out;
+    }
+    function erode(bin, w, h, r) {
+      var tmp = new Uint8Array(w * h), out = new Uint8Array(w * h), x, y, k, v;
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        v = 1;
+        for (k = -r; k <= r && v; k++) {
+          var xx = x + k;
+          if (xx < 0 || xx >= w || !bin[y * w + xx]) v = 0;
+        }
+        tmp[y * w + x] = v;
+      }
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        v = 1;
+        for (k = -r; k <= r && v; k++) {
+          var yy = y + k;
+          if (yy < 0 || yy >= h || !tmp[yy * w + x]) v = 0;
+        }
+        out[y * w + x] = v;
+      }
+      return out;
+    }
+
+    // Quad candidate from a binary grid: largest blob, trace its
+    // boundary, largest-area quadrilateral on the convex hull.
+    // fill = how much of the quad the blob actually occupies; a
+    // salient-object mask that is not card-shaped fills poorly.
+    function candidateFromBinary(bin, w, h, source) {
+      var comp = largestComponent(bin, w, h);
+      if (!comp) return null;
+      var share = comp.count / (w * h);
+      if (share < 0.02 || share > 0.97) return null;
+      var contour = traceBoundary(comp.grid, w, h, comp.start);
+      if (!contour || contour.length < 8) return null;
+      var hull = convexHull(contour);
+      if (hull.length < 4) return null;
+      var quad = maxAreaQuad(hull, perimeter(contour));
+      if (!quad) quad = minAreaRect(hull);
+      if (!quad || quad.length !== 4) return null;
+      var pts = quad.map(function (p) {
+        return { x: (p.x + 0.5) / w, y: (p.y + 0.5) / h };
+      });
+      var ordered = orderQuad(pts);
+      var area = quadAreaShare(ordered);
+      if (!(area > 0.01)) return null;
+      return {
+        quad: ordered,
+        source: source,
+        fill: Math.min(1, comp.count / (area * w * h))
+      };
+    }
+
+    // Model mask candidates at two thresholds. The lower threshold
+    // recovers some of the pale frame the model is unsure about.
+    function maskCandidates(mask, size) {
+      var n = 640;
+      var up = new Float32Array(n * n);
+      var scale = size / n, x, y;
+      for (y = 0; y < n; y++) {
+        var sy = Math.min(size - 1.001, (y + 0.5) * scale - 0.5);
+        var y0 = Math.max(0, Math.floor(sy));
+        var fy = Math.min(1, Math.max(0, sy - y0));
+        for (x = 0; x < n; x++) {
+          var sx = Math.min(size - 1.001, (x + 0.5) * scale - 0.5);
+          var x0 = Math.max(0, Math.floor(sx));
+          var fx = Math.min(1, Math.max(0, sx - x0));
+          var i00 = y0 * size + x0;
+          var top = mask[i00] * (1 - fx) + mask[i00 + 1] * fx;
+          var bot = mask[i00 + size] * (1 - fx) + mask[i00 + size + 1] * fx;
+          up[y * n + x] = top * (1 - fy) + bot * fy;
+        }
+      }
+      var out = [];
+      [0.5, 0.2].forEach(function (th) {
+        var bin = new Uint8Array(n * n), i;
+        for (i = 0; i < n * n; i++) bin[i] = up[i] > th ? 1 : 0;
+        bin = morphClose(bin, n, n, 2);
+        var cand = candidateFromBinary(bin, n, n, "mask");
+        if (cand) out.push(cand);
+      });
+      return out;
+    }
+
+    function perimeter(pts) {
+      var s = 0;
+      for (var i = 0; i < pts.length; i++) {
+        var a = pts[i], b = pts[(i + 1) % pts.length];
+        s += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      return s;
+    }
+
+    function approxClosedPolygon(pts, eps) {
+      if (pts.length < 4) return pts.slice();
+      var far = 0, farD = -1, i;
+      for (i = 1; i < pts.length; i++) {
+        var d = Math.pow(pts[i].x - pts[0].x, 2) + Math.pow(pts[i].y - pts[0].y, 2);
+        if (d > farD) { farD = d; far = i; }
+      }
+      var a = approxChain(pts.slice(0, far + 1), eps);
+      var b = approxChain(pts.slice(far).concat([pts[0]]), eps);
+      return a.slice(0, -1).concat(b.slice(0, -1));
+    }
+    function approxChain(pts, eps) {
+      if (pts.length <= 2) return pts.slice();
+      var keep = new Uint8Array(pts.length);
+      keep[0] = keep[pts.length - 1] = 1;
+      var stack = [[0, pts.length - 1]];
+      while (stack.length) {
+        var seg = stack.pop(), i0 = seg[0], i1 = seg[1];
+        var a = pts[i0], b = pts[i1];
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var len = Math.hypot(dx, dy) || 1e-9;
+        var maxD = -1, maxI = -1;
+        for (var i = i0 + 1; i < i1; i++) {
+          var d = Math.abs(dy * pts[i].x - dx * pts[i].y + b.x * a.y - b.y * a.x) / len;
+          if (d > maxD) { maxD = d; maxI = i; }
+        }
+        if (maxD > eps && maxI > 0) {
+          keep[maxI] = 1;
+          stack.push([i0, maxI], [maxI, i1]);
+        }
+      }
+      return pts.filter(function (_, i) { return keep[i]; });
+    }
+
+    function convexHull(pts) {
+      var p = pts.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+      function cross(o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+      var lower = [], upper = [], i, pt;
+      for (i = 0; i < p.length; i++) {
+        pt = p[i];
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 0) lower.pop();
+        lower.push(pt);
+      }
+      for (i = p.length - 1; i >= 0; i--) {
+        pt = p[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 0) upper.pop();
+        upper.push(pt);
+      }
+      lower.pop(); upper.pop();
+      return lower.concat(upper);
+    }
+
+    function maxAreaQuad(hull, peri) {
+      var pts = hull, epsList = [0.002, 0.004, 0.006, 0.009, 0.013, 0.02], e;
+      for (e = 0; e < epsList.length; e++) {
+        pts = approxClosedPolygon(hull, epsList[e] * peri);
+        if (pts.length <= 26) break;
+      }
+      if (pts.length < 4) return null;
+      if (pts.length === 4) return pts;
+      var m = pts.length, best = null, bestArea = -1, i, j, k, l, t;
+      for (i = 0; i < m; i++) for (j = i + 1; j < m; j++)
+        for (k = j + 1; k < m; k++) for (l = k + 1; l < m; l++) {
+          var q = [pts[i], pts[j], pts[k], pts[l]], a2 = 0;
+          for (t = 0; t < 4; t++) {
+            var A = q[t], B = q[(t + 1) % 4];
+            a2 += A.x * B.y - B.x * A.y;
+          }
+          var area = Math.abs(a2) / 2;
+          if (area > bestArea) { bestArea = area; best = q; }
+        }
+      return best;
+    }
+
+    function minAreaRect(hull) {
+      var best = null;
+      for (var i = 0; i < hull.length; i++) {
+        var a = hull[i], b = hull[(i + 1) % hull.length];
+        var ang = Math.atan2(b.y - a.y, b.x - a.x);
+        var cos = Math.cos(-ang), sin = Math.sin(-ang);
+        var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (var j = 0; j < hull.length; j++) {
+          var p = hull[j];
+          var rx = p.x * cos - p.y * sin, ry = p.x * sin + p.y * cos;
+          if (rx < minX) minX = rx; if (rx > maxX) maxX = rx;
+          if (ry < minY) minY = ry; if (ry > maxY) maxY = ry;
+        }
+        var area = (maxX - minX) * (maxY - minY);
+        if (!best || area < best.area) {
+          var c2 = Math.cos(ang), s2 = Math.sin(ang);
+          var corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]]
+            .map(function (xy) {
+              return { x: xy[0] * c2 - xy[1] * s2, y: xy[0] * s2 + xy[1] * c2 };
+            });
+          best = { area: area, corners: corners };
+        }
+      }
+      return best ? best.corners : null;
+    }
+
+
+    /* ---------------- classical candidates & scoring ----------------
+       Pure functions on pixel data (no DOM), so the same code path
+       runs whether or not the model loaded. */
+
+    var CARD_ASPECT = 63 / 88;
+
+    function quadAspect(quad, imgW, imgH) {
+      function dist(a, b) { return Math.hypot((a.x - b.x) * imgW, (a.y - b.y) * imgH); }
+      var w = (dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2;
+      var h = (dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2;
+      return h > 0 ? w / h : 0;
+    }
+
+    // Log-distance from the card's aspect ratio (either orientation).
+    function aspectError(quad, imgW, imgH) {
+      var a = quadAspect(quad, imgW, imgH);
+      if (!(a > 0)) return Infinity;
+      return Math.min(
+        Math.abs(Math.log(a / CARD_ASPECT)),
+        Math.abs(Math.log(a / (1 / CARD_ASPECT)))
+      );
+    }
+
+    function quadIsSane(quad, imgW, imgH) {
+      var i;
+      for (i = 0; i < 4; i++) {
+        if (!(quad[i].x >= -0.04 && quad[i].x <= 1.04 &&
+              quad[i].y >= -0.04 && quad[i].y <= 1.04)) return false;
+      }
+      var area = quadAreaShare(quad);
+      if (area < 0.04 || area > 0.95) return false;
+      if (aspectError(quad, imgW, imgH) > 0.14) return false;
+      // Convex, with no near-degenerate corner.
+      var sign = 0;
+      for (i = 0; i < 4; i++) {
+        var a = quad[i], b = quad[(i + 1) % 4], c = quad[(i + 2) % 4];
+        var cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+        if (Math.abs(cross) < 0.004) return false;
+        if (sign === 0) sign = cross > 0 ? 1 : -1;
+        else if ((cross > 0 ? 1 : -1) !== sign) return false;
+      }
+      // Opposite sides should be broadly similar (perspective aside).
+      function dist(p, q) { return Math.hypot((p.x - q.x) * imgW, (p.y - q.y) * imgH); }
+      var sides = [dist(quad[0], quad[1]), dist(quad[1], quad[2]),
+                   dist(quad[2], quad[3]), dist(quad[3], quad[0])];
+      if (Math.max(sides[0], sides[2]) / Math.min(sides[0], sides[2]) > 1.45) return false;
+      if (Math.max(sides[1], sides[3]) / Math.min(sides[1], sides[3]) > 1.45) return false;
+      return true;
+    }
+
+    // Blurred grayscale + Sobel gradient fields from RGBA pixels.
+    function computeGrayFields(rgba, w, h) {
+      var gray = new Float32Array(w * h), i, x, y;
+      for (i = 0; i < w * h; i++) {
+        gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+      }
+      var kernel = [1, 4, 6, 4, 1];
+      function blurPass(src, horizontal) {
+        var dst = new Float32Array(w * h);
+        for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+          var sum = 0, k;
+          for (k = -2; k <= 2; k++) {
+            var xx = horizontal ? Math.min(w - 1, Math.max(0, x + k)) : x;
+            var yy = horizontal ? y : Math.min(h - 1, Math.max(0, y + k));
+            sum += kernel[k + 2] * src[yy * w + xx];
+          }
+          dst[y * w + x] = sum / 16;
+        }
+        return dst;
+      }
+      var blurred = blurPass(blurPass(gray, true), false);
+      var gx = new Float32Array(w * h), gy = new Float32Array(w * h);
+      var mag = new Float32Array(w * h);
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        var xm = Math.max(0, x - 1), xp = Math.min(w - 1, x + 1);
+        var ym = Math.max(0, y - 1), yp = Math.min(h - 1, y + 1);
+        var vx = (blurred[ym * w + xp] + 2 * blurred[y * w + xp] + blurred[yp * w + xp]
+                - blurred[ym * w + xm] - 2 * blurred[y * w + xm] - blurred[yp * w + xm]) / 4;
+        var vy = (blurred[yp * w + xm] + 2 * blurred[yp * w + x] + blurred[yp * w + xp]
+                - blurred[ym * w + xm] - 2 * blurred[ym * w + x] - blurred[ym * w + xp]) / 4;
+        gx[y * w + x] = vx;
+        gy[y * w + x] = vy;
+        mag[y * w + x] = Math.hypot(vx, vy);
+      }
+      return { gray: blurred, gx: gx, gy: gy, mag: mag, w: w, h: h };
+    }
+
+    function otsuThreshold(gray) {
+      var hist = new Float64Array(256), i;
+      for (i = 0; i < gray.length; i++) {
+        hist[Math.min(255, Math.max(0, Math.round(gray[i])))]++;
+      }
+      var total = gray.length, sum = 0;
+      for (i = 0; i < 256; i++) sum += i * hist[i];
+      var sumB = 0, wB = 0, best = -1, thresh = 127;
+      for (i = 0; i < 256; i++) {
+        wB += hist[i];
+        if (!wB) continue;
+        var wF = total - wB;
+        if (!wF) break;
+        sumB += i * hist[i];
+        var mB = sumB / wB, mF = (sum - sumB) / wF;
+        var between = wB * wF * (mB - mF) * (mB - mF);
+        if (between > best) { best = between; thresh = i; }
+      }
+      return thresh;
+    }
+
+    // Interior enclosed by strong edges: flood the background in from
+    // the photo border through non-edge pixels; whatever the flood
+    // cannot reach (plus the edge pixels themselves) is the interior.
+    function edgeFillBinary(fields, gradThresh) {
+      var w = fields.w, h = fields.h, i;
+      var edge = new Uint8Array(w * h);
+      for (i = 0; i < w * h; i++) edge[i] = fields.mag[i] > gradThresh ? 1 : 0;
+      edge = dilate(edge, w, h, 1);
+      var open = new Uint8Array(w * h);
+      for (i = 0; i < w * h; i++) open[i] = edge[i] ? 0 : 1;
+      var lab = labelComponents(open, w, h);
+      var isBackground = new Uint8Array(lab.sizes.length);
+      function markBorder(idx) {
+        var id = lab.label[idx];
+        if (id >= 0) isBackground[id] = 1;
+      }
+      var x, y;
+      for (x = 0; x < w; x++) { markBorder(x); markBorder((h - 1) * w + x); }
+      for (y = 0; y < h; y++) { markBorder(y * w); markBorder(y * w + w - 1); }
+      var interior = new Uint8Array(w * h);
+      for (i = 0; i < w * h; i++) {
+        var id = lab.label[i];
+        interior[i] = (id >= 0 && isBackground[id]) ? 0 : 1;
+      }
+      return interior;
+    }
+
+    function classicalCandidates(fields) {
+      var w = fields.w, h = fields.h, i;
+      var out = [];
+      var thresh = otsuThreshold(fields.gray);
+      var closeR = Math.max(2, Math.round(0.005 * w));
+      [true, false].forEach(function (bright) {
+        var bin = new Uint8Array(w * h);
+        for (i = 0; i < w * h; i++) {
+          bin[i] = (bright ? fields.gray[i] > thresh : fields.gray[i] <= thresh) ? 1 : 0;
+        }
+        bin = morphClose(bin, w, h, closeR);
+        var cand = candidateFromBinary(bin, w, h, bright ? "bright" : "dark");
+        if (cand) out.push(cand);
+      });
+      [22, 38].forEach(function (gradThresh) {
+        var cand = candidateFromBinary(edgeFillBinary(fields, gradThresh), w, h, "edges");
+        if (cand) out.push(cand);
+      });
+      return out;
+    }
+
+    // How strongly the photo itself has an edge along each quad side.
+    function edgeSupport(quad, fields) {
+      var w = fields.w, h = fields.h;
+      var sum = 0, covered = 0, count = 0;
+      for (var i = 0; i < 4; i++) {
+        var a = quad[i], b = quad[(i + 1) % 4];
+        var ax = a.x * w, ay = a.y * h, bx = b.x * w, by = b.y * h;
+        var len = Math.hypot(bx - ax, by - ay);
+        var steps = Math.max(16, Math.floor(len / 3));
+        for (var s = 0; s <= steps; s++) {
+          var t = 0.03 + 0.94 * (s / steps);
+          var cx = Math.round(ax + (bx - ax) * t);
+          var cy = Math.round(ay + (by - ay) * t);
+          var best = 0;
+          for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+            var xx = cx + dx, yy = cy + dy;
+            if (xx >= 0 && xx < w && yy >= 0 && yy < h) {
+              var m = fields.mag[yy * w + xx];
+              if (m > best) best = m;
+            }
+          }
+          sum += Math.min(best, 80) / 80;
+          if (best > 25) covered++;
+          count++;
+        }
+      }
+      return { mean: sum / count, coverage: covered / count };
+    }
+
+    // Aligned photo-edge support along one quad side, shifted outward
+    // by offsetPx (work-image pixels). The card's printed inner frame
+    // (art box / text box edges) is a strong parallel decoy: on a
+    // hand-held card a candidate side can land on it, cutting off the
+    // outer border strip, while the real outer edge sits a few percent
+    // further out with support along the whole side. Probing outward
+    // for a stronger parallel edge exposes that, and lets the side be
+    // expanded onto the outer edge instead.
+    function sideEdgeSupport(quad, side, fields, offsetPx) {
+      var w = fields.w, h = fields.h;
+      var a = quad[side], b = quad[(side + 1) % 4];
+      var ax = a.x * w, ay = a.y * h, bx = b.x * w, by = b.y * h;
+      var len = Math.hypot(bx - ax, by - ay) || 1;
+      var nx = (by - ay) / len, ny = -(bx - ax) / len;
+      var cx = 0, cy = 0, i;
+      for (i = 0; i < 4; i++) { cx += quad[i].x * w / 4; cy += quad[i].y * h / 4; }
+      if (((ax + bx) / 2 - cx) * nx + ((ay + by) / 2 - cy) * ny < 0) { nx = -nx; ny = -ny; }
+      var sum = 0, covered = 0, count = 0;
+      for (var s = 0; s < 40; s++) {
+        var t = 0.06 + 0.88 * (s / 39);
+        var px = Math.round(ax + (bx - ax) * t + nx * offsetPx);
+        var py = Math.round(ay + (by - ay) * t + ny * offsetPx);
+        var best = 0, bestAlign = 0;
+        for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+          var xx = px + dx, yy = py + dy;
+          if (xx < 0 || xx >= w || yy < 0 || yy >= h) continue;
+          var idx = yy * w + xx, gm = fields.mag[idx];
+          if (gm < 1) continue;
+          var align = Math.abs((fields.gx[idx] * nx + fields.gy[idx] * ny) / gm);
+          var sc = gm * align * align;
+          if (sc > best) { best = sc; bestAlign = align; }
+        }
+        sum += Math.min(best, 80) / 80;
+        if (best > 22 && bestAlign > 0.65) covered++;
+        count++;
+      }
+      return { mean: sum / count, coverage: covered / count, nx: nx, ny: ny };
+    }
+
+    // For each side, look outward (about 2% to 11% of the image width,
+    // the range an inner-frame decoy sits inside the true edge) for a
+    // parallel edge clearly stronger than the side itself. There are
+    // usually two peaks — frame-to-border and border-to-background —
+    // so take the OUTERMOST offset whose support is close to the best,
+    // not the first peak. A correct outer side finds nothing stronger
+    // beyond it (background clutter does not line up along the side),
+    // so it earns no penalty and is never expanded.
+    function outerEdgeProbe(quad, fields, mask, maskSize) {
+      var w = fields.w, h = fields.h;
+      var sides = [], penalty = 0;
+      for (var i = 0; i < 4; i++) {
+        var current = sideEdgeSupport(quad, i, fields, 0);
+        var probes = [], maxMean = 0, d;
+        for (d = 0.018 * w; d <= 0.11 * w; d += Math.max(2, 0.004 * w)) {
+          var s = sideEdgeSupport(quad, i, fields, d);
+          s.offset = d;
+          probes.push(s);
+          if (s.coverage >= 0.48 && s.mean > maxMean) maxMean = s.mean;
+        }
+        var outer = null;
+        probes.forEach(function (p) {
+          if (p.coverage >= 0.48 && p.mean >= 0.38 && p.mean >= maxMean - 0.14) {
+            if (!outer || p.offset > outer.offset) outer = p;
+          }
+        });
+        var advantage = outer
+          ? (outer.mean - current.mean) + 0.35 * (outer.coverage - current.coverage)
+          : 0;
+        // How much of the strip between this side and the outer edge
+        // the model mask covers. High coverage confirms the strip is
+        // card the quad cut off; low coverage does not veto expansion
+        // (the mask itself may have cut the strip), it just withholds
+        // the extra confidence.
+        var stripMask = null;
+        if (outer && mask) {
+          var a = quad[i], b = quad[(i + 1) % 4];
+          var inMask = 0, samples = 0;
+          for (var k = 0; k < 24; k++) {
+            var t = 0.1 + 0.8 * (k / 23);
+            var px = (a.x + (b.x - a.x) * t) * w + current.nx * outer.offset / 2;
+            var py = (a.y + (b.y - a.y) * t) * h + current.ny * outer.offset / 2;
+            var mx = Math.floor(px / w * maskSize), my = Math.floor(py / h * maskSize);
+            if (mx < 0 || mx >= maskSize || my < 0 || my >= maskSize) continue;
+            samples++;
+            if (mask[my * maskSize + mx] > 0.5) inMask++;
+          }
+          stripMask = samples ? inMask / samples : null;
+        }
+        // Qualify only when this side plausibly sits ON the card:
+        // either the strip beyond it is mostly mask (card the quad
+        // cut off), or the side itself follows a printed edge (the
+        // inner-frame decoy). A side floating just outside the card
+        // in the background also sees stronger edges further out —
+        // finger outlines, the photo edge — and must not be expanded
+        // onto them.
+        var qualifies = !!(outer && outer.mean >= 0.4 &&
+          outer.coverage >= 0.48 && advantage >= 0.08 &&
+          ((stripMask !== null && stripMask >= 0.45) ||
+           (current.mean >= 0.25 && current.coverage >= 0.4)));
+        if (qualifies) {
+          var sidePenalty = Math.min(0.45, 1.4 * advantage * outer.coverage);
+          if (stripMask !== null && stripMask >= 0.5) sidePenalty *= 1.25;
+          penalty += sidePenalty;
+        }
+        sides.push({
+          side: i, current: current, outer: outer,
+          advantage: advantage, stripMask: stripMask, qualifies: qualifies
+        });
+      }
+      return { sides: sides, penalty: Math.min(0.7, penalty) };
+    }
+
+    // Variant of a quad with every side that has a clearly stronger
+    // parallel edge just outside it moved onto that outer edge (all
+    // qualifying sides together, so a quad sitting on the inner frame
+    // all round grows back to the card outline and keeps its aspect
+    // ratio). Rejected if the result is not a sane card shape or its
+    // aspect ratio got materially worse — that is what stops a correct
+    // quad being expanded onto a sleeve edge or background line.
+    function expandQuadToOuterEdges(quad, fields, mask, maskSize, imgW, imgH, probe) {
+      probe = probe || outerEdgeProbe(quad, fields, mask, maskSize);
+      var w = fields.w, h = fields.h;
+      var lines = [], changed = false, i;
+      for (i = 0; i < 4; i++) {
+        var a = quad[i], b = quad[(i + 1) % 4];
+        var ax = a.x * w, ay = a.y * h, bx = b.x * w, by = b.y * h;
+        var info = probe.sides[i];
+        var nx = info.current.nx, ny = info.current.ny;
+        var c = nx * ax + ny * ay;
+        if (info.qualifies) {
+          c += info.outer.offset;
+          changed = true;
+        }
+        lines.push({ nx: nx, ny: ny, c: c });
+      }
+      if (!changed) return null;
+      var corners = [];
+      for (i = 0; i < 4; i++) {
+        var l1 = lines[(i + 3) % 4], l2 = lines[i];
+        var det = l1.nx * l2.ny - l2.nx * l1.ny;
+        if (Math.abs(det) < 1e-6) return null;
+        corners.push({
+          x: (l1.c * l2.ny - l2.c * l1.ny) / det / w,
+          y: (l1.nx * l2.c - l2.nx * l1.c) / det / h
+        });
+      }
+      var expanded = orderQuad(corners);
+      if (!quadIsSane(expanded, imgW, imgH)) return null;
+      if (aspectError(expanded, imgW, imgH) > aspectError(quad, imgW, imgH) + 0.02) return null;
+      for (i = 0; i < 4; i++) {
+        if (Math.hypot(expanded[i].x - quad[i].x, expanded[i].y - quad[i].y) > 0.14) return null;
+      }
+      return expanded;
+    }
+
+    function maskAgreement(quad, mask, size) {
+      var inside = 0, insideMask = 0, totalMask = 0;
+      for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) {
+        var isMask = mask[y * size + x] > 0.5;
+        if (isMask) totalMask++;
+        var px = (x + 0.5) / size, py = (y + 0.5) / size;
+        var sign = 0, isIn = true;
+        for (var i = 0; i < 4; i++) {
+          var a = quad[i], b = quad[(i + 1) % 4];
+          var cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+          if (cross !== 0) {
+            var s = cross > 0 ? 1 : -1;
+            if (sign === 0) sign = s;
+            else if (s !== sign) { isIn = false; break; }
+          }
+        }
+        if (isIn) {
+          inside++;
+          if (isMask) insideMask++;
+        }
+      }
+      return {
+        recall: totalMask > size * size * 0.01 ? insideMask / totalMask : 0,
+        precision: inside ? insideMask / inside : 0
+      };
+    }
+
+    function scoreCandidate(cand, fields, mask, maskSize, imgW, imgH) {
+      if (!quadIsSane(cand.quad, imgW, imgH)) return -Infinity;
+      var aErr = aspectError(cand.quad, imgW, imgH);
+      var edge = edgeSupport(cand.quad, fields);
+      var agree = mask ? maskAgreement(cand.quad, mask, maskSize)
+                       : { recall: 0, precision: 0 };
+      var borderTouch = 0;
+      cand.quad.forEach(function (p) {
+        if (p.x < 0.006 || p.x > 0.994 || p.y < 0.006 || p.y > 0.994) borderTouch++;
+      });
+      // A side sitting on the printed inner frame, with the real
+      // outer edge stronger just beyond it, is cutting card off.
+      var probe = outerEdgeProbe(cand.quad, fields, mask, maskSize);
+      cand.outerProbe = probe;
+      cand.debug = {
+        aspectErr: aErr, edgeMean: edge.mean, coverage: edge.coverage,
+        recall: agree.recall, precision: agree.precision,
+        outerPenalty: probe.penalty
+      };
+      // Aspect ratio is the strongest tell (a mask that ate the pale
+      // frame is the wrong shape); photo edges and mask agreement
+      // break ties; the model gets a prior so a good mask is not
+      // overruled by a merely plausible classical quad. Mask recall
+      // is weighted heavily: the quad should contain essentially all
+      // of the mask, so a quad that cuts off a strip of card (the
+      // hand-held failure, right side on the inner frame) loses real
+      // points against one that reaches the outer edge, with
+      // precision still punishing quads that swallow background.
+      return -4.5 * aErr
+        + 0.9 * edge.mean + 0.5 * edge.coverage
+        + 1.3 * agree.recall + 0.65 * agree.precision
+        + 0.4 * cand.fill
+        + (cand.source === "mask" ? 0.35 : 0)
+        - probe.penalty
+        - (cand.expanded ? 0.04 : 0)
+        - 0.15 * borderTouch;
+    }
+
+    function fitLineTLS(points) {
+      var cx = 0, cy = 0, i;
+      for (i = 0; i < points.length; i++) { cx += points[i].x; cy += points[i].y; }
+      cx /= points.length; cy /= points.length;
+      var sxx = 0, syy = 0, sxy = 0;
+      for (i = 0; i < points.length; i++) {
+        var dx = points[i].x - cx, dy = points[i].y - cy;
+        sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+      }
+      var theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      var dirX = Math.cos(theta), dirY = Math.sin(theta);
+      // Principal axis: pick the direction with the larger variance.
+      var varAlong = sxx * dirX * dirX + 2 * sxy * dirX * dirY + syy * dirY * dirY;
+      var varAcross = sxx * dirY * dirY - 2 * sxy * dirX * dirY + syy * dirX * dirX;
+      if (varAcross > varAlong) { var t = dirX; dirX = -dirY; dirY = t; }
+      var nx = -dirY, ny = dirX;
+      return { nx: nx, ny: ny, c: nx * cx + ny * cy };
+    }
+
+    // Snap each side onto the strongest aligned photo edge within a
+    // narrow search band, fit a line per side (robustly), and take
+    // the line intersections as corners. The narrow band matters:
+    // a wide one happily snaps to the card's inner frame line.
+    function snapQuadToEdges(quad, fields, imgW, imgH) {
+      var w = fields.w, h = fields.h;
+      var search = Math.max(6, Math.round(0.016 * w));
+      var q = quad.map(function (p) { return { x: p.x * w, y: p.y * h }; });
+      for (var iter = 0; iter < 2; iter++) {
+        var centroid = { x: 0, y: 0 };
+        q.forEach(function (p) { centroid.x += p.x / 4; centroid.y += p.y / 4; });
+        var lines = [];
+        for (var i = 0; i < 4; i++) {
+          var a = q[i], b = q[(i + 1) % 4];
+          var abx = b.x - a.x, aby = b.y - a.y;
+          var len = Math.hypot(abx, aby) || 1;
+          var nx = aby / len, ny = -abx / len;
+          var midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+          if ((midX - centroid.x) * nx + (midY - centroid.y) * ny < 0) { nx = -nx; ny = -ny; }
+          var points = [], offsets = [];
+          for (var sIdx = 0; sIdx < 42; sIdx++) {
+            var t = 0.08 + 0.84 * (sIdx / 41);
+            var baseX = a.x + abx * t, baseY = a.y + aby * t;
+            var bestScore = -1, bestOff = 0, bestMag = 0;
+            for (var s = -search; s <= search; s++) {
+              var px = Math.round(baseX + nx * s), py = Math.round(baseY + ny * s);
+              if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue;
+              var idx = py * w + px;
+              var gm = fields.mag[idx];
+              if (gm < 8) continue;
+              var align = Math.abs((fields.gx[idx] * nx + fields.gy[idx] * ny) / gm);
+              // Slight outward bias: between two comparable parallel
+              // edges (printed inner frame vs the card's outer edge)
+              // the outer one is the card boundary, so do not let a
+              // marginally stronger inner line pull the side in.
+              var score = gm * align * align * (1 + 0.08 * (s / search));
+              if (score > bestScore) { bestScore = score; bestOff = s; bestMag = gm; }
+            }
+            if (bestMag > 15) {
+              points.push({ x: baseX + nx * bestOff, y: baseY + ny * bestOff });
+              offsets.push(bestOff);
+            }
+          }
+          if (points.length < 10) return null;
+          // Robust refit: drop offset outliers, then distance outliers.
+          for (var round = 0; round < 3; round++) {
+            var sorted = offsets.slice().sort(function (u, v) { return u - v; });
+            var median = sorted[Math.floor(sorted.length / 2)];
+            var keepPts = [], keepOff = [];
+            points.forEach(function (p, j) {
+              if (Math.abs(offsets[j] - median) <= Math.max(4, 0.01 * w)) {
+                keepPts.push(p); keepOff.push(offsets[j]);
+              }
+            });
+            if (keepPts.length < 8) break;
+            points = keepPts; offsets = keepOff;
+            var line = fitLineTLS(points);
+            keepPts = []; keepOff = [];
+            points.forEach(function (p, j) {
+              if (Math.abs(line.nx * p.x + line.ny * p.y - line.c) <= Math.max(2.5, 0.0055 * w)) {
+                keepPts.push(p); keepOff.push(offsets[j]);
+              }
+            });
+            if (keepPts.length < 8) break;
+            points = keepPts; offsets = keepOff;
+          }
+          lines.push(fitLineTLS(points));
+        }
+        var next = [];
+        for (var cIdx = 0; cIdx < 4; cIdx++) {
+          var l1 = lines[(cIdx + 3) % 4], l2 = lines[cIdx];
+          var det = l1.nx * l2.ny - l2.nx * l1.ny;
+          if (Math.abs(det) < 1e-6) return null;
+          next.push({
+            x: (l1.c * l2.ny - l2.c * l1.ny) / det,
+            y: (l1.nx * l2.c - l2.nx * l1.c) / det
+          });
+        }
+        q = next;
+      }
+      var snapped = orderQuad(q.map(function (p) {
+        return { x: p.x / w, y: p.y / h };
+      }));
+      for (var m = 0; m < 4; m++) {
+        if (Math.hypot(snapped[m].x - quad[m].x, snapped[m].y - quad[m].y) > 0.045) return null;
+      }
+      if (!quadIsSane(snapped, imgW, imgH)) return null;
+      return snapped;
+    }
+
+    // Full detection on pixel data. mask may be null (model failed);
+    // classical candidates still run. Returns {quad, source, score,
+    // candidates} or null when nothing sane was found.
+    function detectQuadFromData(mask, maskSize, rgba, w, h, imgW, imgH) {
+      var fields = computeGrayFields(rgba, w, h);
+      var candidates = [];
+      if (mask) candidates = candidates.concat(maskCandidates(mask, maskSize));
+      candidates = candidates.concat(classicalCandidates(fields));
+      var scored = [];
+      candidates.forEach(function (cand) {
+        cand.score = scoreCandidate(cand, fields, mask, maskSize, imgW, imgH);
+        if (isFinite(cand.score)) scored.push(cand);
+      });
+      // Outer-expanded variants of the best few candidates: a side
+      // trapped on the inner frame (hand-held card, fingers behind
+      // one edge) is moved out to the real card edge and rescored on
+      // equal footing. Candidates rejected only for a too-narrow
+      // aspect ratio are included — expansion is exactly what fixes
+      // them — but an expanded quad still has to pass every sanity
+      // check to compete.
+      var pool = candidates.slice().sort(function (a, b) {
+        var sa = isFinite(a.score) ? a.score : -10 - aspectError(a.quad, imgW, imgH);
+        var sb = isFinite(b.score) ? b.score : -10 - aspectError(b.quad, imgW, imgH);
+        return sb - sa;
+      }).slice(0, 4);
+      pool.forEach(function (cand) {
+        if (aspectError(cand.quad, imgW, imgH) > 0.24) return;
+        var area = quadAreaShare(cand.quad);
+        if (area < 0.04 || area > 0.95) return;
+        var expanded = expandQuadToOuterEdges(
+          cand.quad, fields, mask, maskSize, imgW, imgH, cand.outerProbe);
+        if (!expanded) return;
+        var duplicate = candidates.some(function (other) {
+          return other.quad.every(function (p, i) {
+            return Math.hypot(p.x - expanded[i].x, p.y - expanded[i].y) < 0.008;
+          });
+        });
+        if (duplicate) return;
+        var variant = {
+          quad: expanded, source: cand.source, fill: cand.fill, expanded: true
+        };
+        variant.score = scoreCandidate(variant, fields, mask, maskSize, imgW, imgH);
+        candidates.push(variant);
+        if (isFinite(variant.score)) scored.push(variant);
+      });
+      if (!scored.length) return null;
+      scored.sort(function (a, b) { return b.score - a.score; });
+      var best = scored[0];
+      if (best.score < 0.7) return null;
+      var quad = best.quad;
+      var snapped = snapQuadToEdges(quad, fields, imgW, imgH);
+      if (snapped &&
+          aspectError(snapped, imgW, imgH) <= best.debug.aspectErr + 0.012 &&
+          edgeSupport(snapped, fields).mean >= best.debug.edgeMean - 0.02) {
+        quad = snapped;
+      }
+      return {
+        quad: quad,
+        source: best.source,
+        score: best.score,
+        candidates: scored.map(function (cand) {
+          return {
+            source: cand.source, score: cand.score, quad: cand.quad,
+            fill: cand.fill, debug: cand.debug
+          };
+        })
+      };
+    }
+
+
+    /* ---------------- perspective warp ---------------- */
+
+    function homography(src, dst) {
+      var a = [], i;
+      for (i = 0; i < 4; i++) {
+        var s = src[i], d = dst[i];
+        a.push([-s.x, -s.y, -1, 0, 0, 0, d.x * s.x, d.x * s.y, d.x]);
+        a.push([0, 0, 0, -s.x, -s.y, -1, d.y * s.x, d.y * s.y, d.y]);
+      }
+      var m = a.map(function (row) { return row.slice(0, 8).concat([-row[8]]); });
+      for (var col = 0; col < 8; col++) {
+        var pivot = col, r;
+        for (r = col + 1; r < 8; r++) {
+          if (Math.abs(m[r][col]) > Math.abs(m[pivot][col])) pivot = r;
+        }
+        var tmp = m[col]; m[col] = m[pivot]; m[pivot] = tmp;
+        var piv = m[col][col];
+        if (Math.abs(piv) < 1e-12) throw new Error("The four corners are in the wrong places — drag them apart and try again");
+        for (r = 0; r < 8; r++) {
+          if (r === col) continue;
+          var factor = m[r][col] / piv;
+          if (factor === 0) continue;
+          for (var c = col; c < 9; c++) m[r][c] -= factor * m[col][c];
+        }
+      }
+      var h = [];
+      for (i = 0; i < 8; i++) h.push(m[i][8] / m[i][i]);
+      h.push(1);
+      return h;
+    }
+
+    // Warp the quad region of src canvas into a flat outW x outH card image.
+    function warpCard(src, quad, outW, outH) {
+      outW = outW || CARD_W; outH = outH || CARD_H;
+      var sw = src.width, sh = src.height;
+      var srcPts = quad.map(function (p) { return { x: p.x * sw, y: p.y * sh }; });
+      var dstPts = [
+        { x: 0, y: 0 }, { x: outW - 1, y: 0 },
+        { x: outW - 1, y: outH - 1 }, { x: 0, y: outH - 1 }
+      ];
+      var h = homography(dstPts, srcPts);
+      var sg = src.getContext("2d", { willReadFrequently: true });
+      var srcData = sg.getImageData(0, 0, sw, sh).data;
+      var out = document.createElement("canvas");
+      out.width = outW; out.height = outH;
+      var og = out.getContext("2d");
+      var outImg = og.createImageData(outW, outH);
+      var od = outImg.data;
+      for (var y = 0; y < outH; y++) {
+        for (var x = 0; x < outW; x++) {
+          var den = h[6] * x + h[7] * y + h[8];
+          var sx = (h[0] * x + h[1] * y + h[2]) / den;
+          var sy = (h[3] * x + h[4] * y + h[5]) / den;
+          var x0 = Math.min(sw - 2, Math.max(0, Math.floor(sx)));
+          var y0 = Math.min(sh - 2, Math.max(0, Math.floor(sy)));
+          var fx = Math.min(1, Math.max(0, sx - x0));
+          var fy = Math.min(1, Math.max(0, sy - y0));
+          var i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+          var oi = (y * outW + x) * 4;
+          for (var c = 0; c < 3; c++) {
+            var top = srcData[i00 + c] * (1 - fx) + srcData[i10 + c] * fx;
+            var bot = srcData[i01 + c] * (1 - fx) + srcData[i11 + c] * fx;
+            od[oi + c] = top * (1 - fy) + bot * fy;
+          }
+          od[oi + 3] = 255;
+        }
+      }
+      og.putImageData(outImg, 0, 0);
+      return out;
+    }
+
+    /* ---------------- filenames / saving ---------------- */
+
+    // Keep spaces and parentheses: "Brainstorm (signed A)" stays as-is.
+    function sanitizeBaseName(label) {
+      var cleaned = label.trim()
+        .replace(/[\\/:*?"<>|]/g, "-")
+        .replace(/\s+/g, " ")
+        .replace(/^\.+|\.+$/g, "")
+        .trim();
+      return cleaned || "card";
+    }
+    function cardFileName(label) { return sanitizeBaseName(label) + ".jpg"; }
+
+    var IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    // Desktop route: a real blob: URL built from the JPEG bytes, with
+    // the label as the download filename. Never used on iOS, where a
+    // programmatic <a download> is ignored by Safari / in-app webviews
+    // and the tap ends up saving the page (HTML) instead of the image.
+    function downloadBlob(blob, filename) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.type = "image/jpeg";
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 60000);
+    }
+
+    // Probe with a real (tiny but valid) JPEG: canShare with a
+    // zero-byte File answers false on iOS. Only used to label buttons
+    // on non-iOS browsers — never to gate the share attempt itself.
+    var TINY_JPEG_B64 =
+      "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6pooooA//2Q==";
+    function tinyJpegFile() {
+      var bin = atob(TINY_JPEG_B64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new File([bytes], "card.jpg", { type: "image/jpeg" });
+    }
+    function canShareFiles() {
+      try {
+        if (navigator.canShare) {
+          return !!navigator.canShare({ files: [tinyJpegFile()] });
+        }
+      } catch (e) { /* fall through */ }
+      // Older iOS has share() without canShare().
+      return IS_IOS && !!navigator.share;
+    }
+
+    // iOS share sheet -> "Save Image" into Photos (or "Save to Files",
+    // which keeps the label filename). Files ONLY in the payload:
+    // adding title/text makes iOS share targets save the page/title
+    // instead of the image.
+    //
+    // The tap must reach navigator.share directly, in the same gesture,
+    // with the blob already in memory. Do NOT gate on canShare(): it
+    // false-negatives in some iOS browsers/webviews (and for some
+    // filenames), which silently dropped saving onto the long-press
+    // fallback even though share() itself would have worked. So always
+    // attempt the share when the API exists and classify the outcome:
+    // AbortError = user dismissed the sheet, NotAllowedError = the
+    // browser refused (no user activation / webview restriction),
+    // anything else = unsupported. Only then does the UI point at the
+    // secondary long-press link.
+    function shareImageFile(blob, filename) {
+      if (!navigator.share) return Promise.resolve("unsupported");
+      var file;
+      try {
+        file = new File([blob], filename, { type: "image/jpeg" });
+      } catch (e) {
+        return Promise.resolve("unsupported");
+      }
+      var result;
+      try {
+        result = navigator.share({ files: [file] });
+      } catch (e) {
+        return Promise.resolve(
+          e && e.name === "AbortError" ? "cancelled" : "unsupported");
+      }
+      if (!result || !result.then) return Promise.resolve("shared");
+      return result.then(
+        function () { return "shared"; },
+        function (e) {
+          if (e && e.name === "AbortError") return "cancelled";
+          if (e && e.name === "NotAllowedError") return "blocked";
+          return "unsupported";
+        }
+      );
+    }
+
+    function dataUrlToBlob(dataUrl) {
+      var comma = dataUrl.indexOf(",");
+      var mime = dataUrl.slice(5, comma).split(";")[0] || "image/jpeg";
+      var bin = atob(dataUrl.slice(comma + 1));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    }
+
+    /* ---------------- detection engine ----------------
+       U2NetP salient-object segmentation (4.6MB) running locally via
+       ONNX Runtime Web (WASM). Lazy-loaded on first use, then cached
+       in Cache Storage so later visits skip the download. If the model
+       path fails entirely, fall back to OpenCV.js contour detection,
+       and failing that, manual corners. */
+
+    var enginePromise = null;   // resolves to an ORT session
+    var engineReady = false;
+
+    function loadScript(src) {
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement("script");
+        s.src = src;
+        s.onload = function () { resolve(); };
+        s.onerror = function () { reject(new Error("script load failed: " + src)); };
+        document.head.appendChild(s);
+      });
+    }
+
+    var MODEL_CACHE = "card-scan-model-v1";
+    var MODEL_CACHE_KEY = "https://card-scan.local/u2netp.onnx";
+
+    function fetchModelWithProgress(onProgress) {
+      function fromCache() {
+        if (!("caches" in window)) return Promise.resolve(null);
+        return caches.open(MODEL_CACHE)
+          .then(function (cache) { return cache.match(MODEL_CACHE_KEY); })
+          .then(function (res) { return res ? res.arrayBuffer() : null; })
+          .catch(function () { return null; });
+      }
+      function storeInCache(buf) {
+        if (!("caches" in window)) return;
+        caches.open(MODEL_CACHE).then(function (cache) {
+          return cache.put(MODEL_CACHE_KEY, new Response(buf.slice(0), {
+            headers: { "Content-Type": "application/octet-stream" }
+          }));
+        }).catch(function () { /* cache is best-effort */ });
+      }
+      function download(url) {
+        return fetch(url).then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          var type = res.headers.get("content-type") || "";
+          // A static host without the model file may answer with the
+          // index page (SPA fallback); that is not a model.
+          if (type.indexOf("text/html") !== -1) throw new Error("not a model");
+          var total = parseInt(res.headers.get("content-length") || "0", 10) || MODEL_BYTES;
+          if (!res.body || !res.body.getReader) return res.arrayBuffer();
+          var reader = res.body.getReader();
+          var chunks = [], received = 0;
+          function pump() {
+            return reader.read().then(function (r) {
+              if (r.done) {
+                var buf = new Uint8Array(received), off = 0;
+                chunks.forEach(function (c) { buf.set(c, off); off += c.length; });
+                return buf.buffer;
+              }
+              chunks.push(r.value);
+              received += r.value.length;
+              if (onProgress) onProgress(Math.min(1, received / total), received, total);
+              return pump();
+            });
+          }
+          return pump();
+        }).then(function (buf) {
+          if (!buf || buf.byteLength < 1000000) throw new Error("model too small");
+          return buf;
+        });
+      }
+      return fromCache().then(function (cached) {
+        if (cached && cached.byteLength > 1000000) {
+          if (onProgress) onProgress(1, cached.byteLength, cached.byteLength);
+          return cached;
+        }
+        var chain = Promise.reject(new Error("start"));
+        MODEL_URLS.forEach(function (url) {
+          chain = chain.catch(function () { return download(url); });
+        });
+        return chain.then(function (buf) {
+          storeInCache(buf);
+          return buf;
+        });
+      });
+    }
+
+    // onProgress(stage, fraction): stage = "model" | "engine"
+    function ensureEngine(onProgress) {
+      if (enginePromise) return enginePromise;
+      enginePromise = (async function () {
+        var modelBuf = await fetchModelWithProgress(function (frac) {
+          if (onProgress) onProgress("model", frac);
+        });
+        if (onProgress) onProgress("engine", 0);
+        if (!window.ort) await loadScript(ORT_DIST + "ort.wasm.min.js");
+        var ort = window.ort;
+        ort.env.wasm.wasmPaths = ORT_DIST;
+        // Single thread: no cross-origin isolation (COOP/COEP) needed,
+        // so plain GitHub Pages hosting works.
+        ort.env.wasm.numThreads = 1;
+        var session = await ort.InferenceSession.create(modelBuf, {
+          executionProviders: ["wasm"],
+          graphOptimizationLevel: "all"
+        });
+        engineReady = true;
+        return session;
+      })();
+      // Allow a retry on the next photo if loading failed.
+      enginePromise.catch(function () { enginePromise = null; engineReady = false; });
+      return enginePromise;
+    }
+
+    // Returns the raw segmentation mask; turning it (plus classical
+    // candidates from the photo itself) into corners is
+    // detectQuadFromData's job, because the mask alone can be the
+    // wrong shape on pale-bordered cards.
+    async function detectMaskWithModel(srcCanvas, onProgress) {
+      var session = await ensureEngine(onProgress);
+      var c = document.createElement("canvas");
+      c.width = MODEL_SIZE; c.height = MODEL_SIZE;
+      var g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(srcCanvas, 0, 0, MODEL_SIZE, MODEL_SIZE);
+      var px = g.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data;
+      var n = MODEL_SIZE * MODEL_SIZE;
+      var input = new Float32Array(3 * n);
+      var mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+      for (var i = 0; i < n; i++) {
+        input[i] = (px[i * 4] / 255 - mean[0]) / std[0];
+        input[n + i] = (px[i * 4 + 1] / 255 - mean[1]) / std[1];
+        input[2 * n + i] = (px[i * 4 + 2] / 255 - mean[2]) / std[2];
+      }
+      var ort = window.ort;
+      var feeds = {};
+      feeds[session.inputNames[0]] = new ort.Tensor("float32", input, [1, 3, MODEL_SIZE, MODEL_SIZE]);
+      var out = await session.run(feeds);
+      return out[session.outputNames[0]].data;
+    }
+
+    // Photo pixels at working resolution for the classical candidates.
+    function getWorkImageData(srcCanvas) {
+      var w = Math.min(640, srcCanvas.width);
+      var h = Math.max(2, Math.round(w * srcCanvas.height / srcCanvas.width));
+      if (h > 960) {
+        h = 960;
+        w = Math.max(2, Math.round(h * srcCanvas.width / srcCanvas.height));
+      }
+      var c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      var g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(srcCanvas, 0, 0, w, h);
+      return { rgba: g.getImageData(0, 0, w, h).data, w: w, h: h };
+    }
+
+    /* ---- OpenCV.js fallback (only if nothing else found a quad) ---- */
+    var opencvPromise = null;
+    function ensureOpenCV() {
+      if (opencvPromise) return opencvPromise;
+      opencvPromise = loadScript(OPENCV_URL).then(function () {
+        return new Promise(function (resolve, reject) {
+          var cv = window.cv;
+          if (!cv) { reject(new Error("opencv missing")); return; }
+          if (cv.Mat) { resolve(cv); return; }
+          var timer = setTimeout(function () { reject(new Error("opencv timeout")); }, 30000);
+          // Some builds expose a promise, others onRuntimeInitialized.
+          if (typeof cv.then === "function") {
+            cv.then(function (ready) { clearTimeout(timer); resolve(ready); });
+          } else {
+            cv.onRuntimeInitialized = function () { clearTimeout(timer); resolve(window.cv); };
+          }
+        });
+      });
+      opencvPromise.catch(function () { opencvPromise = null; });
+      return opencvPromise;
+    }
+
+    async function detectWithOpenCV(srcCanvas) {
+      var cv = await ensureOpenCV();
+      var maxDim = 800;
+      var scale = Math.min(1, maxDim / Math.max(srcCanvas.width, srcCanvas.height));
+      var w = Math.max(2, Math.round(srcCanvas.width * scale));
+      var h = Math.max(2, Math.round(srcCanvas.height * scale));
+      var c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      c.getContext("2d").drawImage(srcCanvas, 0, 0, w, h);
+      var src = cv.imread(c);
+      var gray = new cv.Mat(), blur = new cv.Mat(), edges = new cv.Mat();
+      var contours = new cv.MatVector(), hierarchy = new cv.Mat();
+      try {
+        cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+        cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
+        cv.Canny(blur, edges, 50, 150);
+        var kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5));
+        cv.dilate(edges, edges, kernel);
+        kernel.delete();
+        cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+        var best = null, bestArea = 0;
+        for (var i = 0; i < contours.size(); i++) {
+          var cnt = contours.get(i);
+          var area = cv.contourArea(cnt);
+          if (area > bestArea && area > w * h * 0.04) {
+            var peri = cv.arcLength(cnt, true);
+            var epsList = [0.01, 0.015, 0.02, 0.025, 0.03, 0.04, 0.05];
+            for (var e = 0; e < epsList.length; e++) {
+              var approx = new cv.Mat();
+              cv.approxPolyDP(cnt, approx, epsList[e] * peri, true);
+              if (approx.rows === 4) {
+                var pts = [];
+                for (var r = 0; r < 4; r++) {
+                  pts.push({ x: approx.data32S[r * 2] / w, y: approx.data32S[r * 2 + 1] / h });
+                }
+                best = pts; bestArea = area;
+                approx.delete();
+                break;
+              }
+              approx.delete();
+            }
+          }
+          cnt.delete();
+        }
+        return best ? orderQuad(best) : null;
+      } finally {
+        src.delete(); gray.delete(); blur.delete(); edges.delete();
+        contours.delete(); hierarchy.delete();
+      }
+    }
+
+    /* ---------------- app state & flow ---------------- */
+
+    var state = {
+      stage: "pick",
+      srcCanvas: null,       // photo at up to 2048px, EXIF-oriented
+      displayUrl: "",        // jpeg data URL shown in the editor
+      imgW: 0, imgH: 0,
+      quad: DEFAULT_QUAD.slice(),
+      detecting: false,
+      detectToken: 0,
+      warpedBlob: null,      // precomputed on entering the label stage
+      warpedUrl: "",
+      warpedCanvas: null,    // 750x1050 card, OCR reads its name bar
+      autoName: "",          // fallback name when the field is left blank
+      nameDirty: false,      // user typed in the name field themselves
+      ocrToken: 0,           // invalidates late OCR results
+      ocrStarted: false,
+      pendingOverlay: null,  // {label, next} while long-press fallback is up
+      lastSaved: null,       // {label, blob, url}
+      sessionLabels: []
+    };
+
+    var stages = ["pick", "adjust", "label", "done"];
+    function showStage(name) {
+      state.stage = name;
+      stages.forEach(function (s) {
+        $("stage-" + s).classList.toggle("hidden", s !== name);
+      });
+      window.scrollTo(0, 0);
+    }
+
+    function updateSessionCount() {
+      var n = state.sessionLabels.length;
+      $("session-count").innerHTML = n ? "<strong>" + n + "</strong> scanned this session" : "";
+    }
+
+    /* ---- photo loading (EXIF orientation respected) ---- */
+
+    function loadPhotoCanvas(file) {
+      function fromBitmap(bmp) {
+        var maxDim = 2048;
+        var scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+        var w = Math.max(1, Math.round(bmp.width * scale));
+        var h = Math.max(1, Math.round(bmp.height * scale));
+        var canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.getContext("2d", { willReadFrequently: true }).drawImage(bmp, 0, 0, w, h);
+        if (bmp.close) bmp.close();
+        return canvas;
+      }
+      if (window.createImageBitmap) {
+        return createImageBitmap(file, { imageOrientation: "from-image" })
+          .then(fromBitmap)
+          .catch(function () { return createImageBitmap(file).then(fromBitmap); })
+          .catch(function () { return loadViaImg(file); });
+      }
+      return loadViaImg(file);
+    }
+    function loadViaImg(file) {
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(file);
+        var img = new Image();
+        img.onload = function () {
+          var maxDim = 2048;
+          var scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+          var w = Math.max(1, Math.round(img.naturalWidth * scale));
+          var h = Math.max(1, Math.round(img.naturalHeight * scale));
+          var canvas = document.createElement("canvas");
+          canvas.width = w; canvas.height = h;
+          canvas.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          resolve(canvas);
+        };
+        img.onerror = function () {
+          URL.revokeObjectURL(url);
+          reject(new Error("That photo could not be opened — try another one"));
+        };
+        img.src = url;
+      });
+    }
+
+    function displayDataUrl(canvas) {
+      var maxDim = 1400;
+      if (Math.max(canvas.width, canvas.height) <= maxDim) {
+        return canvas.toDataURL("image/jpeg", 0.85);
+      }
+      var scale = maxDim / Math.max(canvas.width, canvas.height);
+      var c = document.createElement("canvas");
+      c.width = Math.round(canvas.width * scale);
+      c.height = Math.round(canvas.height * scale);
+      c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.85);
+    }
+
+    /* ---- editor rendering ---- */
+
+    var cornerNames = ["top-left corner", "top-right corner", "bottom-right corner", "bottom-left corner"];
+    var handleEls = [];
+    (function buildHandles() {
+      var box = $("handles");
+      for (var i = 0; i < 4; i++) {
+        var b = document.createElement("button");
+        b.className = "handle";
+        b.setAttribute("aria-label", "Drag the " + cornerNames[i]);
+        b.innerHTML = '<span class="dot"></span>';
+        b.dataset.idx = i;
+        box.appendChild(b);
+        handleEls.push(b);
+      }
+    })();
+
+    var previewTimer = null;
+    function renderQuad() {
+      var q = state.quad;
+      $("quad-poly").setAttribute("points",
+        q.map(function (p) { return (p.x * 100) + "," + (p.y * 100); }).join(" "));
+      handleEls.forEach(function (el, i) {
+        el.style.left = (q[i].x * 100) + "%";
+        el.style.top = (q[i].y * 100) + "%";
+      });
+      if (previewTimer) clearTimeout(previewTimer);
+      previewTimer = setTimeout(function () {
+        if (!state.srcCanvas || state.stage !== "adjust") return;
+        try {
+          $("warp-preview").src = warpCard(state.srcCanvas, state.quad, 300, 420)
+            .toDataURL("image/jpeg", 0.85);
+        } catch (e) { /* preview is best-effort */ }
+      }, 140);
+    }
+
+    /* ---- corner dragging with magnifier loupe ----
+       The loupe floats above the finger (flips below near the photo's
+       top edge) at 3x with a crosshair on the exact corner point, so
+       the fingertip never hides what is being aligned. */
+    var LOUPE_SIZE = 152, LOUPE_ZOOM = 3, LOUPE_OFFSET = 104;
+    var dragIdx = null;
+    var grabOffset = { x: 0, y: 0 };
+
+    function pointerNorm(clientX, clientY) {
+      var rect = $("editor").getBoundingClientRect();
+      return {
+        x: (clientX - rect.left) / rect.width,
+        y: (clientY - rect.top) / rect.height,
+        rect: rect
+      };
+    }
+
+    function updateLoupe() {
+      var loupe = $("loupe");
+      if (dragIdx === null) { loupe.classList.add("hidden"); return; }
+      var rect = $("editor").getBoundingClientRect();
+      var p = state.quad[dragIdx];
+      var cx = p.x * rect.width, cy = p.y * rect.height;
+      var placeAbove = cy > LOUPE_OFFSET + LOUPE_SIZE / 2;
+      var centreX = Math.min(
+        Math.max(cx, LOUPE_SIZE / 2 - 10),
+        Math.max(LOUPE_SIZE / 2 - 10, rect.width - LOUPE_SIZE / 2 + 10)
+      );
+      loupe.style.left = (centreX - LOUPE_SIZE / 2) + "px";
+      loupe.style.top = ((placeAbove ? cy - LOUPE_OFFSET : cy + LOUPE_OFFSET) - LOUPE_SIZE / 2) + "px";
+      loupe.style.backgroundImage = "url(" + state.displayUrl + ")";
+      loupe.style.backgroundSize = (rect.width * LOUPE_ZOOM) + "px " + (rect.height * LOUPE_ZOOM) + "px";
+      loupe.style.backgroundPosition =
+        (LOUPE_SIZE / 2 - p.x * rect.width * LOUPE_ZOOM) + "px " +
+        (LOUPE_SIZE / 2 - p.y * rect.height * LOUPE_ZOOM) + "px";
+      $("loupe-poly").setAttribute("points", state.quad.map(function (q) {
+        return (LOUPE_SIZE / 2 + (q.x - p.x) * rect.width * LOUPE_ZOOM) + "," +
+               (LOUPE_SIZE / 2 + (q.y - p.y) * rect.height * LOUPE_ZOOM);
+      }).join(" "));
+      loupe.classList.remove("hidden");
+    }
+
+    function endDrag() {
+      if (dragIdx !== null) handleEls[dragIdx].classList.remove("dragging");
+      dragIdx = null;
+      updateLoupe();
+    }
+
+    handleEls.forEach(function (el, i) {
+      el.addEventListener("pointerdown", function (e) {
+        if (state.detecting) return;
+        e.preventDefault();
+        var norm = pointerNorm(e.clientX, e.clientY);
+        grabOffset = { x: state.quad[i].x - norm.x, y: state.quad[i].y - norm.y };
+        dragIdx = i;
+        el.classList.add("dragging");
+        try { $("editor").setPointerCapture(e.pointerId); } catch (err) { /* older Safari */ }
+        updateLoupe();
+      });
+    });
+    $("editor").addEventListener("pointermove", function (e) {
+      if (dragIdx === null) return;
+      e.preventDefault();
+      var norm = pointerNorm(e.clientX, e.clientY);
+      state.quad[dragIdx] = {
+        x: clamp01(norm.x + grabOffset.x),
+        y: clamp01(norm.y + grabOffset.y)
+      };
+      renderQuad();
+      updateLoupe();
+    });
+    $("editor").addEventListener("pointerup", endDrag);
+    $("editor").addEventListener("pointercancel", endDrag);
+    $("editor").addEventListener("lostpointercapture", endDrag);
+
+    /* ---- detection flow ---- */
+
+    function setDetectUI(on, status, frac) {
+      $("detecting").classList.toggle("hidden", !on);
+      if (status) $("detect-status").textContent = status;
+      var bar = $("detect-progress"), fill = $("detect-progress-bar");
+      if (typeof frac === "number") {
+        bar.classList.remove("indeterminate");
+        fill.style.width = Math.round(frac * 100) + "%";
+      } else {
+        bar.classList.add("indeterminate");
+      }
+      handleEls.forEach(function (el) { el.style.visibility = on ? "hidden" : ""; });
+    }
+
+    function finishDetect(quad, notice) {
+      state.detecting = false;
+      setDetectUI(false);
+      if (quad) state.quad = quad;
+      $("adjust-notice").textContent = notice;
+      renderQuad();
+    }
+
+    async function runDetection(token) {
+      state.detecting = true;
+      var firstLoad = !engineReady;
+      setDetectUI(true, firstLoad ? "First use: downloading the detection model (4.6MB, cached after this)…" : "Finding the corners…", firstLoad ? 0 : null);
+      var quad = null, modelFailed = false, mask = null;
+      try {
+        mask = await detectMaskWithModel(state.srcCanvas, function (stage, frac) {
+          if (token !== state.detectToken) return;
+          if (stage === "model") {
+            setDetectUI(true,
+              "First use: downloading the detection model " + Math.round(frac * 100) + "% (cached after this)…", frac);
+          } else {
+            setDetectUI(true, "Model ready — preparing the detection engine…", null);
+          }
+        });
+      } catch (e) {
+        modelFailed = true;
+      }
+      if (token !== state.detectToken) return; // user skipped / retook
+      // Score mask candidates against classical ones from the photo
+      // itself. This runs even when the model failed, and it is what
+      // rescues pale-bordered cards whose mask is the wrong shape.
+      try {
+        var work = getWorkImageData(state.srcCanvas);
+        var result = detectQuadFromData(
+          mask, MODEL_SIZE, work.rgba, work.w, work.h, state.imgW, state.imgH);
+        if (result) quad = result.quad;
+      } catch (e) { quad = null; }
+      if (token !== state.detectToken) return;
+      if (!quad) {
+        setDetectUI(true, modelFailed ? "The model did not load — trying another way to find the corners…" : "Trying another way to find the corners…", null);
+        try { quad = await detectWithOpenCV(state.srcCanvas); } catch (e) { quad = null; }
+        if (token !== state.detectToken) return;
+        if (quad && !quadIsSane(quad, state.imgW, state.imgH)) quad = null;
+      }
+      if (quad && quadAreaShare(quad) >= 0.04 && quadAreaShare(quad) <= 0.99) {
+        var landscape = quadIsLandscape(quad, state.imgW, state.imgH);
+        if (landscape) quad = [quad[3], quad[0], quad[1], quad[2]];
+        // Detected corners tend to sit a hair OUTSIDE the card, leaving a
+        // sliver of background beyond the black border. Pull ~1.2% inward.
+        quad = scaleQuad(quad, 0.988);
+        finishDetect(quad, landscape
+          ? "The card was sideways, so it has been turned upright and the frame pulled in slightly to trim the border. If the orientation is wrong, tap Rotate. Dragging a corner brings up a magnifier."
+          : "Corners found, frame pulled in slightly to trim the border. Drag any corner to fine-tune — a magnifier helps you line it up.");
+      } else {
+        finishDetect(null, "Could not find the corners automatically — drag the four handles onto the card corners; a magnifier appears while you drag. Filling the frame against a clean background works best.");
+      }
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      $("pick-error").textContent = "";
+      try {
+        var canvas = await loadPhotoCanvas(file);
+        state.srcCanvas = canvas;
+        state.imgW = canvas.width;
+        state.imgH = canvas.height;
+        state.displayUrl = displayDataUrl(canvas);
+        state.quad = DEFAULT_QUAD.slice();
+        state.warpedBlob = null;
+        state.warpedCanvas = null;
+        state.autoName = "";
+        state.nameDirty = false;
+        state.ocrStarted = false;
+        state.ocrToken++;
+        $("label-input").value = "";
+        $("editor-photo").src = state.displayUrl;
+        $("editor-wrap").style.setProperty("--ar", String(canvas.width / canvas.height));
+        $("adjust-notice").textContent = "";
+        showStage("adjust");
+        renderQuad();
+        var token = ++state.detectToken;
+        runDetection(token);
+      } catch (e) {
+        $("pick-error").textContent = e && e.message ? e.message : "That photo could not be opened — try another one";
+        showStage("pick");
+      }
+    }
+
+    $("btn-skip-detect").addEventListener("click", function () {
+      state.detectToken++;
+      finishDetect(null, "Drag the four handles onto the card corners — a magnifier appears while you drag.");
+    });
+    $("btn-tighten").addEventListener("click", function () {
+      state.quad = scaleQuad(state.quad, 0.994); renderQuad();
+    });
+    $("btn-widen").addEventListener("click", function () {
+      state.quad = scaleQuad(state.quad, 1.006); renderQuad();
+    });
+    $("btn-rotate").addEventListener("click", function () {
+      var q = state.quad;
+      state.quad = [q[3], q[0], q[1], q[2]];
+      renderQuad();
+    });
+    $("btn-retake").addEventListener("click", function () {
+      state.detectToken++;
+      state.detecting = false;
+      setDetectUI(false);
+      showStage("pick");
+      openCamera();
+    });
+
+    /* ---- label & save ---- */
+
+    function currentLabel() { return $("label-input").value.trim(); }
+
+    // Naming is optional: a blank field saves under an auto-generated
+    // name (card-20261225-1618-001.jpg), sequenced within the session.
+    function makeAutoName() {
+      var d = new Date();
+      function pad(n, w) { return String(n).padStart(w, "0"); }
+      var stamp = d.getFullYear() + pad(d.getMonth() + 1, 2) + pad(d.getDate(), 2) +
+        "-" + pad(d.getHours(), 2) + pad(d.getMinutes(), 2);
+      var seq = state.sessionLabels.length + 1;
+      var name;
+      do {
+        name = "card-" + stamp + "-" + pad(seq, 3);
+        seq++;
+      } while (state.sessionLabels.some(function (l) {
+        return l.toLowerCase() === name.toLowerCase();
+      }));
+      return name;
+    }
+    function effectiveLabel() { return currentLabel() || state.autoName || makeAutoName(); }
+
+    function refreshFilenamePreview() {
+      var typed = currentLabel();
+      var label = effectiveLabel();
+      var dup = state.sessionLabels.some(function (l) {
+        return l.trim().toLowerCase() === label.toLowerCase();
+      });
+      $("filename-preview").textContent =
+        "Filename: " + cardFileName(label) +
+        (typed ? "" : " (auto-generated, since the name is blank)") +
+        (dup ? " (already used this session — downloads will be renamed by the browser; saving to Photos is unaffected)" : "");
+    }
+    $("label-input").addEventListener("input", function () {
+      state.nameDirty = true;
+      refreshFilenamePreview();
+    });
+
+    /* ---- card-name OCR (best-effort default name only) ----
+       Tesseract.js is lazy-loaded from CDN the first time the label
+       stage opens and reads just the name-bar strip of the warped
+       card. It runs while the user is looking at the confirm screen,
+       never blocks saving, and never overwrites anything they typed.
+       Any failure leaves the auto-generated name as the fallback. */
+    var TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    var ocrWorkerPromise = null;
+    function getOcrWorker() {
+      if (!ocrWorkerPromise) {
+        ocrWorkerPromise = loadScript(TESSERACT_URL).then(function () {
+          return window.Tesseract.createWorker("eng");
+        }).then(function (worker) {
+          return worker.setParameters({
+            tessedit_pageseg_mode: "7", // single text line
+            tessedit_char_whitelist:
+              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ',.-"
+          }).then(function () { return worker; });
+        });
+        ocrWorkerPromise.catch(function () { ocrWorkerPromise = null; });
+      }
+      return ocrWorkerPromise;
+    }
+
+    // Name-bar strip, upscaled, binarised black-on-white with padding.
+    function nameBarCanvas(warped) {
+      var sx = Math.round(warped.width * 0.045);
+      var sy = Math.round(warped.height * 0.022);
+      var sw = Math.round(warped.width * 0.74);
+      var sh = Math.round(warped.height * 0.088);
+      var scale = 1600 / sw;
+      var pad = 24;
+      var c = document.createElement("canvas");
+      c.width = Math.round(sw * scale) + pad * 2;
+      c.height = Math.round(sh * scale) + pad * 2;
+      var g = c.getContext("2d", { willReadFrequently: true });
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.imageSmoothingEnabled = true;
+      g.drawImage(warped, sx, sy, sw, sh, pad, pad, sw * scale, sh * scale);
+      var img = g.getImageData(0, 0, c.width, c.height);
+      var d = img.data, i, lum;
+      var hist = new Float64Array(256);
+      var grays = new Float32Array(c.width * c.height);
+      for (i = 0; i < grays.length; i++) {
+        lum = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+        grays[i] = lum;
+        hist[Math.min(255, Math.max(0, Math.round(lum)))]++;
+      }
+      var thresh = otsuThreshold(grays);
+      // Text is the minority side of the threshold; if the strip is
+      // mostly dark (dark frame), the text is the bright side.
+      var below = 0;
+      for (i = 0; i <= thresh; i++) below += hist[i];
+      var invert = below > grays.length * 0.55;
+      for (i = 0; i < grays.length; i++) {
+        var v = (grays[i] <= thresh) !== invert ? 0 : 255;
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v;
+        d[i * 4 + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      return c;
+    }
+
+    function cleanOcrName(raw) {
+      if (!raw) return "";
+      var name = raw.replace(/[^A-Za-z ',.-]/g, " ")
+        .replace(/\s+/g, " ")
+        .replace(/^[\s,.'-]+|[\s,.'-]+$/g, "")
+        .trim();
+      var letters = (name.match(/[A-Za-z]/g) || []).length;
+      var words = name.split(" ").filter(Boolean);
+      if (name.length < 3 || name.length > 42) return "";
+      if (letters < 3 || letters / name.length < 0.7) return "";
+      if (!words.length || words.length > 7) return "";
+      if (words.some(function (w) { return /(.)\1\1\1/.test(w); })) return "";
+      // Old frames print names lowercase; card names are Title Case.
+      var small = { of: 1, the: 1, and: 1, a: 1, an: 1, to: 1, in: 1 };
+      return words.map(function (w, i) {
+        var lower = w.toLowerCase();
+        if (i > 0 && small[lower]) return lower;
+        return lower.replace(/(^|-)([a-z])/g, function (_, sep, ch) {
+          return sep + ch.toUpperCase();
+        });
+      }).join(" ");
+    }
+
+    function startNameOcr(warped) {
+      if (state.ocrStarted || state.nameDirty || currentLabel()) return;
+      state.ocrStarted = true;
+      var token = ++state.ocrToken;
+      $("ocr-note").textContent = "Reading the card name… (no need to wait — it fills in automatically if recognised)";
+      var strip;
+      try { strip = nameBarCanvas(warped); }
+      catch (e) { $("ocr-note").textContent = ""; return; }
+      var work = getOcrWorker().then(function (worker) {
+        return worker.recognize(strip);
+      });
+      var timeout = new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error("ocr timeout")); }, 30000);
+      });
+      Promise.race([work, timeout]).then(function (result) {
+        if (token !== state.ocrToken) return; // a newer card took over
+        var name = cleanOcrName(result && result.data && result.data.text);
+        if (name && !state.nameDirty && !currentLabel() && state.stage === "label") {
+          $("label-input").value = name;
+          $("ocr-note").textContent = "Name recognised automatically — fix it if it is wrong; add (A), (B) to tell copies apart.";
+          refreshFilenamePreview();
+        } else {
+          $("ocr-note").textContent = "";
+        }
+      }).catch(function () {
+        if (token === state.ocrToken) $("ocr-note").textContent = "";
+      });
+    }
+
+    function enterLabelStage() {
+      // Build the warped JPEG synchronously now, so the save tap can
+      // hand the finished blob to navigator.share in the same gesture
+      // (Safari drops the share sheet after async work).
+      var warped = warpCard(state.srcCanvas, state.quad, CARD_W, CARD_H);
+      state.warpedCanvas = warped;
+      state.warpedBlob = dataUrlToBlob(warped.toDataURL("image/jpeg", 0.92));
+      if (state.warpedUrl) URL.revokeObjectURL(state.warpedUrl);
+      state.warpedUrl = URL.createObjectURL(state.warpedBlob);
+      $("label-preview").src = state.warpedUrl;
+      if (!state.autoName) state.autoName = makeAutoName();
+      $("label-input").placeholder = "Leave blank to save as " + cardFileName(state.autoName);
+      $("label-error").textContent = "";
+      $("btn-longpress").classList.remove("fallback-highlight");
+      $("save-note").textContent = IS_IOS
+        ? (navigator.share
+            ? "Tap \u201CSave to Photos\u201D and iOS opens its share sheet. Messenger and the other apps and chats at the top are just sharing suggestions \u2014 ignore them, scroll down in the sheet and tap \u201CSave Image\u201D to put the card in your Photos. (\u201CSave to Files\u201D instead keeps the filename above.) A web page cannot save to Photos without that sheet, so this is as direct as iOS allows."
+            : "This browser can't open the share sheet. Open this page in Safari to save with one tap, or use the long-press option below.")
+        : "";
+      refreshFilenamePreview();
+      showStage("label");
+      startNameOcr(warped);
+    }
+    $("btn-to-label").addEventListener("click", function () {
+      if (state.detecting) return;
+      try { enterLabelStage(); }
+      catch (e) { $("adjust-notice").textContent = e.message || "Cropping failed — adjust the four corners and try again"; }
+    });
+    $("btn-back-adjust").addEventListener("click", function () {
+      showStage("adjust");
+      renderQuad();
+    });
+
+    // Button labels follow the save route this browser actually has.
+    // On iOS the share buttons always show and always attempt the
+    // share sheet on tap (canShare false-negatives there); only a
+    // browser with no share API at all falls back to the long-press
+    // link, and the note under the buttons says so up front.
+    var shareSupported = !!navigator.share && (IS_IOS || canShareFiles());
+    $("btn-save-photos").textContent = IS_IOS ? "Save to Photos" : "Share / save image";
+    $("btn-done-photos").textContent = IS_IOS ? "Save to Photos again" : "Share / save again";
+    $("btn-save-next").textContent = shareSupported || IS_IOS
+      ? "Save & take next photo" : "Download & take next photo";
+    if (IS_IOS) {
+      // The share sheet already offers "Save to Files" (which keeps
+      // the filename), so a separate download button would just open
+      // the same sheet twice.
+      $("btn-save-download").classList.add("hidden");
+      $("btn-done-download").classList.add("hidden");
+    } else if (!shareSupported) {
+      // No file share sheet here (desktop browsers): download is the
+      // save route, so don't offer a Save to Photos button that
+      // downloads, or a long-press fallback that isn't needed.
+      $("btn-save-photos").classList.add("hidden");
+      $("btn-done-photos").classList.add("hidden");
+      $("btn-longpress").classList.add("hidden");
+      $("btn-done-longpress").classList.add("hidden");
+      $("btn-save-download").textContent = "Download image";
+      // Download & take next becomes the primary action here.
+      $("btn-save-next").classList.remove("btn-felt");
+      $("btn-save-next").classList.add("btn-primary");
+    }
+
+    function recordSaved(label) {
+      state.sessionLabels.push(label);
+      state.lastSaved = { label: label, blob: state.warpedBlob, url: state.warpedUrl };
+      updateSessionCount();
+    }
+
+    function resetForNext() {
+      state.srcCanvas = null;
+      state.displayUrl = "";
+      state.warpedBlob = null;
+      state.warpedCanvas = null;
+      state.autoName = "";
+      state.nameDirty = false;
+      state.ocrStarted = false;
+      state.ocrToken++;
+      state.pendingOverlay = null;
+      $("save-overlay").classList.add("hidden");
+      $("label-input").value = "";
+      $("ocr-note").textContent = "";
+      showStage("pick");
+    }
+
+    function openCamera() {
+      $("camera-input").click();
+    }
+    function openAlbum() {
+      $("album-input").click();
+    }
+
+    // Secondary save route, only reached from its own link: the
+    // cropped image full-screen in an <img>, long-press -> Save to
+    // Photos. record = count this card as saved when the user moves
+    // on from here (false when re-saving from the done stage).
+    function openSaveOverlay(label, record, url) {
+      state.pendingOverlay = { label: label, record: record };
+      $("btn-overlay-done").textContent = record
+        ? "Saved — take next photo" : "Take next photo";
+      $("save-overlay-img").src = url || state.warpedUrl;
+      $("save-overlay-caption").textContent =
+        "Filename: " + cardFileName(label) +
+        " (Photos names the saved copy itself; to keep this filename, use \u201CSave to Files\u201D in the share sheet.)";
+      $("save-overlay").classList.remove("hidden");
+      $("save-overlay").scrollTop = 0;
+    }
+    function finishOverlay(openPicker) {
+      var pending = state.pendingOverlay;
+      $("save-overlay").classList.add("hidden");
+      state.pendingOverlay = null;
+      if (pending && pending.record) recordSaved(pending.label);
+      resetForNext();
+      openPicker();
+    }
+    $("btn-overlay-close").addEventListener("click", function () {
+      state.pendingOverlay = null;
+      $("save-overlay").classList.add("hidden");
+    });
+    $("btn-overlay-done").addEventListener("click", function () {
+      finishOverlay(openCamera);
+    });
+    $("btn-overlay-album").addEventListener("click", function () {
+      finishOverlay(openAlbum);
+    });
+    $("btn-longpress").addEventListener("click", function () {
+      if (state.warpedBlob) openSaveOverlay(effectiveLabel(), true);
+    });
+    $("btn-done-longpress").addEventListener("click", function () {
+      var last = state.lastSaved;
+      if (last) openSaveOverlay(last.label, false, last.url);
+    });
+
+    // The share sheet didn't open: say so where the user is looking
+    // and light up the long-press link, instead of silently swapping
+    // to a different save method.
+    function shareFailedNote() {
+      return IS_IOS && !navigator.share
+        ? "This browser can't open the share sheet. Open this page in Safari to save with one tap, or use the long-press option below."
+        : "The share sheet didn't open in this browser. Try opening this page in Safari, or use the long-press option below.";
+    }
+
+    // mode: "photos" | "download"; next: go straight back to camera.
+    // Runs entirely synchronously up to navigator.share / the download
+    // click, inside the tap gesture, with the blob already prepared.
+    function saveCurrent(mode, next) {
+      var label = effectiveLabel(); // blank name -> auto-generated
+      if (!state.warpedBlob) {
+        $("label-error").textContent = "The image isn't ready yet — go back to the corners and come in again.";
+        return;
+      }
+      $("label-error").textContent = "";
+      var filename = cardFileName(label);
+      if (mode === "download" && !IS_IOS) {
+        downloadBlob(state.warpedBlob, filename);
+        recordSaved(label);
+        if (next) { resetForNext(); openCamera(); }
+        else showDone("downloaded as " + filename + ".");
+        return;
+      }
+      // One tap on the button opens the share sheet directly.
+      shareImageFile(state.warpedBlob, filename).then(function (outcome) {
+        if (outcome === "shared") {
+          recordSaved(label);
+          if (next) {
+            resetForNext();
+            // The picker may refuse to reopen without a fresh tap after
+            // the share sheet; then the pick screen's big button is
+            // already showing, so it costs at most one extra tap.
+            setTimeout(openCamera, 60);
+          } else {
+            showDone(IS_IOS
+              ? "saved — if you chose \u201CSave Image\u201D it's in your Photos."
+              : "shared.");
+          }
+        } else if (outcome === "cancelled") {
+          $("save-note").textContent =
+            "Not saved yet — tap \u201CSave to Photos\u201D again when you're ready.";
+        } else if (IS_IOS) {
+          $("save-note").textContent = shareFailedNote();
+          $("btn-longpress").classList.add("fallback-highlight");
+          $("btn-longpress").scrollIntoView({ block: "nearest" });
+        } else {
+          downloadBlob(state.warpedBlob, filename);
+          recordSaved(label);
+          if (next) { resetForNext(); openCamera(); }
+          else showDone("downloaded as " + filename + " (this browser can't save straight to Photos).");
+        }
+      });
+    }
+
+    $("btn-save-photos").addEventListener("click", function () { saveCurrent("photos", false); });
+    $("btn-save-next").addEventListener("click", function () {
+      saveCurrent(shareSupported || IS_IOS ? "photos" : "download", true);
+    });
+    $("btn-save-download").addEventListener("click", function () { saveCurrent("download", false); });
+    $("label-input").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveCurrent(shareSupported || IS_IOS ? "photos" : "download", true);
+      }
+    });
+
+    function showDone(notice) {
+      var last = state.lastSaved;
+      if (last) {
+        $("done-preview").src = last.url;
+        $("done-notice").textContent = "\u201C" + last.label + "\u201D " + notice;
+      }
+      $("btn-done-longpress").classList.remove("fallback-highlight");
+      var list = $("saved-list");
+      list.innerHTML = "";
+      state.sessionLabels.slice().reverse().forEach(function (label) {
+        var li = document.createElement("li");
+        var tick = document.createElement("span");
+        tick.className = "tick";
+        tick.textContent = "✓";
+        li.appendChild(tick);
+        li.appendChild(document.createTextNode(label));
+        list.appendChild(li);
+      });
+      showStage("done");
+    }
+
+    $("btn-next-card").addEventListener("click", function () {
+      resetForNext();
+      openCamera();
+    });
+    $("btn-done-album").addEventListener("click", function () {
+      resetForNext();
+      openAlbum();
+    });
+    $("btn-done-photos").addEventListener("click", function () {
+      var last = state.lastSaved;
+      if (!last) return;
+      shareImageFile(last.blob, cardFileName(last.label)).then(function (outcome) {
+        if (outcome === "unsupported" || outcome === "blocked") {
+          if (IS_IOS) {
+            $("done-notice").textContent =
+              "\u201C" + last.label + "\u201D " + shareFailedNote();
+            $("btn-done-longpress").classList.add("fallback-highlight");
+          } else {
+            downloadBlob(last.blob, cardFileName(last.label));
+          }
+        }
+      });
+    });
+    $("btn-done-download").addEventListener("click", function () {
+      var last = state.lastSaved;
+      if (!last) return;
+      downloadBlob(last.blob, cardFileName(last.label));
+    });
+
+    /* ---- pick stage wiring ---- */
+
+    $("btn-camera").addEventListener("click", openCamera);
+    $("btn-album").addEventListener("click", openAlbum);
+    $("camera-input").addEventListener("change", function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      handleFile(f);
+    });
+    $("album-input").addEventListener("change", function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      handleFile(f);
+    });
+
+    // Desktop: drag & drop or paste a photo anywhere on the page.
+    ["dragenter", "dragover"].forEach(function (ev) {
+      document.addEventListener(ev, function (e) {
+        e.preventDefault();
+        document.body.classList.add("drag-over");
+      });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      document.addEventListener(ev, function (e) {
+        e.preventDefault();
+        document.body.classList.remove("drag-over");
+      });
+    });
+    document.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && f.type.indexOf("image/") === 0) handleFile(f);
+    });
+    document.addEventListener("paste", function (e) {
+      if (state.stage === "label") return; // pasting a name, not a photo
+      var items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image/") === 0) {
+          handleFile(items[i].getAsFile());
+          break;
+        }
+      }
+    });
+
+    updateSessionCount();
+    showStage("pick");
+    </script>
+  </body>
+</html>
