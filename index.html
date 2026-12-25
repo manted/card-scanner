@@ -272,6 +272,11 @@
       }
       .save-overlay .stack { max-width: 480px; margin: 0 auto; }
       .save-overlay .btn-secondary { background: transparent; border-color: rgba(245,241,232,0.4); color: #f5f1e8; }
+      /* Skip-without-saving: clear secondary actions under the save
+         buttons, sized to sit side by side on a phone. */
+      .btn-skip-next {
+        font-size: 15px; padding: 12px 10px; line-height: 1.35; text-align: center;
+      }
     </style>
   </head>
   <body>
@@ -362,6 +367,10 @@
           <button class="btn-primary" id="btn-save-photos">Save to Photos</button>
           <button class="btn-felt" id="btn-save-next"></button>
           <div class="btn-row">
+            <button class="btn-secondary btn-skip-next" id="btn-skip-camera">Skip — take next photo</button>
+            <button class="btn-secondary btn-skip-next" id="btn-skip-album">Skip — choose from album</button>
+          </div>
+          <div class="btn-row">
             <button class="btn-link" id="btn-save-download">Download image</button>
             <button class="btn-link" id="btn-back-adjust">Back to corners</button>
           </div>
@@ -405,6 +414,7 @@
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
             Choose from album
           </button>
+          <button class="btn-link" id="btn-overlay-skip">Skip — don't save, take next photo</button>
           <button class="btn-link" id="btn-overlay-close">Back</button>
         </div>
       </div>
@@ -2349,6 +2359,26 @@
       $("album-input").click();
     }
 
+    // Discard the current card without saving and go straight to the
+    // next photo. Deliberately no recordSaved(), so the saved counter
+    // and session list are untouched. The warped image URL is released
+    // unless it is also the last saved card's (re-save from done stage).
+    function skipCurrent(openPicker) {
+      if (state.warpedUrl &&
+          (!state.lastSaved || state.lastSaved.url !== state.warpedUrl)) {
+        URL.revokeObjectURL(state.warpedUrl);
+      }
+      state.warpedUrl = "";
+      resetForNext();
+      openPicker();
+    }
+    $("btn-skip-camera").addEventListener("click", function () {
+      skipCurrent(openCamera);
+    });
+    $("btn-skip-album").addEventListener("click", function () {
+      skipCurrent(openAlbum);
+    });
+
     // Secondary save route, only reached from its own link: the
     // cropped image full-screen in an <img>, long-press -> Save to
     // Photos. record = count this card as saved when the user moves
@@ -2375,6 +2405,12 @@
     $("btn-overlay-close").addEventListener("click", function () {
       state.pendingOverlay = null;
       $("save-overlay").classList.add("hidden");
+    });
+    $("btn-overlay-skip").addEventListener("click", function () {
+      // Don't record this card as saved; just move on to the next photo.
+      state.pendingOverlay = null;
+      $("save-overlay").classList.add("hidden");
+      skipCurrent(openCamera);
     });
     $("btn-overlay-done").addEventListener("click", function () {
       finishOverlay(openCamera);
