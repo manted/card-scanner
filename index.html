@@ -346,7 +346,12 @@
             Rotate
           </button>
         </div>
-        <div class="stack" style="margin-top:12px">
+        <div class="stack hidden" id="no-card-actions" style="margin-top:12px">
+          <button class="btn-primary" id="btn-nocard-retake">Retake photo</button>
+          <button class="btn-secondary" id="btn-nocard-album">Choose another image</button>
+          <button class="btn-link" id="btn-nocard-manual">Drag the corners manually instead</button>
+        </div>
+        <div class="stack" id="adjust-actions" style="margin-top:12px">
           <button class="btn-primary" id="btn-to-label">Corners look right — name &amp; save</button>
           <button class="btn-secondary" id="btn-retake">Retake this photo</button>
         </div>
@@ -453,6 +458,35 @@
 
     function $(id) { return document.getElementById(id); }
     function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+
+    // Centred frame with the card's 63:88 aspect ratio for this
+    // photo's shape — the starting frame, and what stays on screen
+    // when no card is detected so manual dragging starts sane.
+    function defaultQuad(imgW, imgH) {
+      var ratio = (63 / 88) / (imgW / imgH); // frame width / height, as fractions
+      var hf = 0.86, wf = hf * ratio;
+      if (wf > 0.78) { wf = 0.78; hf = wf / ratio; }
+      var x0 = (1 - wf) / 2, y0 = (1 - hf) / 2;
+      return [
+        { x: x0, y: y0 }, { x: x0 + wf, y: y0 },
+        { x: x0 + wf, y: y0 + hf }, { x: x0, y: y0 + hf }
+      ];
+    }
+
+    // Race a promise against a hard deadline. The underlying work is
+    // not cancelled (a slow download may still finish and be cached
+    // for the next photo), but the UI never waits past the deadline.
+    function withTimeout(promise, ms, label) {
+      return new Promise(function (resolve, reject) {
+        var timer = setTimeout(function () {
+          reject(new Error(label || "timed out"));
+        }, ms);
+        Promise.resolve(promise).then(
+          function (v) { clearTimeout(timer); resolve(v); },
+          function (e) { clearTimeout(timer); reject(e); }
+        );
+      });
+    }
 
     // GoatCounter usage events: fixed names only, no personal data.
     // Guarded so a blocked/not-yet-loaded analytics script never
@@ -1575,12 +1609,21 @@
     var enginePromise = null;   // resolves to an ORT session
     var engineReady = false;
 
-    function loadScript(src) {
+    function loadScript(src, timeoutMs) {
       return new Promise(function (resolve, reject) {
         var s = document.createElement("script");
+        var timer = null;
+        if (timeoutMs) {
+          timer = setTimeout(function () {
+            reject(new Error("script load timed out: " + src));
+          }, timeoutMs);
+        }
         s.src = src;
-        s.onload = function () { resolve(); };
-        s.onerror = function () { reject(new Error("script load failed: " + src)); };
+        s.onload = function () { if (timer) clearTimeout(timer); resolve(); };
+        s.onerror = function () {
+          if (timer) clearTimeout(timer);
+          reject(new Error("script load failed: " + src));
+        };
         document.head.appendChild(s);
       });
     }
@@ -1721,17 +1764,28 @@
     var opencvPromise = null;
     function ensureOpenCV() {
       if (opencvPromise) return opencvPromise;
-      opencvPromise = loadScript(OPENCV_URL).then(function () {
+      if (window.cv && window.cv.Mat) return Promise.resolve({ cv: window.cv });
+      // The script is large and its download can crawl on a phone, so
+      // loading gets its own deadline; runDetection gives up on the
+      // fallback far sooner than this (see FALLBACK_TIMEOUT_MS) and
+      // this load simply continues in the background for next time.
+      // Resolves to {cv} rather than cv itself: the Emscripten module
+      // is thenable, and resolving a promise with a thenable makes
+      // the promise adopt it, which can leave it pending forever.
+      opencvPromise = loadScript(OPENCV_URL, 20000).then(function () {
         return new Promise(function (resolve, reject) {
           var cv = window.cv;
           if (!cv) { reject(new Error("opencv missing")); return; }
-          if (cv.Mat) { resolve(cv); return; }
-          var timer = setTimeout(function () { reject(new Error("opencv timeout")); }, 30000);
+          if (cv.Mat) { resolve({ cv: cv }); return; }
+          var timer = setTimeout(function () { reject(new Error("opencv timeout")); }, 20000);
           // Some builds expose a promise, others onRuntimeInitialized.
           if (typeof cv.then === "function") {
-            cv.then(function (ready) { clearTimeout(timer); resolve(ready); });
+            cv.then(function (ready) {
+              clearTimeout(timer);
+              resolve({ cv: ready && ready.Mat ? ready : window.cv });
+            });
           } else {
-            cv.onRuntimeInitialized = function () { clearTimeout(timer); resolve(window.cv); };
+            cv.onRuntimeInitialized = function () { clearTimeout(timer); resolve({ cv: window.cv }); };
           }
         });
       });
@@ -1740,7 +1794,7 @@
     }
 
     async function detectWithOpenCV(srcCanvas) {
-      var cv = await ensureOpenCV();
+      var cv = (await ensureOpenCV()).cv;
       var maxDim = 800;
       var scale = Math.min(1, maxDim / Math.max(srcCanvas.width, srcCanvas.height));
       var w = Math.max(2, Math.round(srcCanvas.width * scale));
@@ -2010,21 +2064,42 @@
       handleEls.forEach(function (el) { el.style.visibility = on ? "hidden" : ""; });
     }
 
-    function finishDetect(quad, notice) {
+    // No card found: retake / choose another image become the primary
+    // actions and manual dragging the secondary one, instead of
+    // leaving "Corners look right" as the main button over a frame
+    // that is not on any card.
+    function setNoCardUI(on) {
+      $("no-card-actions").classList.toggle("hidden", !on);
+      $("adjust-actions").classList.toggle("hidden", on);
+    }
+
+    function finishDetect(quad, notice, noCard) {
       state.detecting = false;
       setDetectUI(false);
       if (quad) state.quad = quad;
       $("adjust-notice").textContent = notice;
+      setNoCardUI(!!noCard);
       renderQuad();
     }
 
+    // Hard deadlines so detection always terminates and the progress
+    // overlay can never sit over the buttons indefinitely. The model
+    // gets longer on first use (a 4.6MB download, with progress); the
+    // OpenCV fallback only runs when nothing else found a card, so it
+    // gives up quickly and hands over to retake / manual corners
+    // rather than making the user wait on a large script download.
+    var MODEL_TIMEOUT_FIRST_MS = 30000;
+    var MODEL_TIMEOUT_MS = 12000;
+    var FALLBACK_TIMEOUT_MS = 6000;
+
     async function runDetection(token) {
       state.detecting = true;
+      setNoCardUI(false);
       var firstLoad = !engineReady;
       setDetectUI(true, firstLoad ? "First use: downloading the detection model (4.6MB, cached after this)…" : "Finding the corners…", firstLoad ? 0 : null);
       var quad = null, modelFailed = false, mask = null;
       try {
-        mask = await detectMaskWithModel(state.srcCanvas, function (stage, frac) {
+        mask = await withTimeout(detectMaskWithModel(state.srcCanvas, function (stage, frac) {
           if (token !== state.detectToken) return;
           if (stage === "model") {
             setDetectUI(true,
@@ -2032,7 +2107,7 @@
           } else {
             setDetectUI(true, "Model ready — preparing the detection engine…", null);
           }
-        });
+        }), firstLoad ? MODEL_TIMEOUT_FIRST_MS : MODEL_TIMEOUT_MS, "model timed out");
       } catch (e) {
         modelFailed = true;
       }
@@ -2049,8 +2124,14 @@
       if (token !== state.detectToken) return;
       if (!quad) {
         setDetectUI(true, modelFailed ? "The model did not load — trying another way to find the corners…" : "Trying another way to find the corners…", null);
-        try { quad = await detectWithOpenCV(state.srcCanvas); } catch (e) { quad = null; }
+        try {
+          quad = await withTimeout(
+            detectWithOpenCV(state.srcCanvas), FALLBACK_TIMEOUT_MS, "fallback timed out");
+        } catch (e) { quad = null; }
         if (token !== state.detectToken) return;
+        // Sanity check: a quad that is not a plausible card shape
+        // (wrong aspect, degenerate, mostly off-photo) counts as
+        // no card, not as a detection to fight with.
         if (quad && !quadIsSane(quad, state.imgW, state.imgH)) quad = null;
       }
       if (quad && quadAreaShare(quad) >= 0.04 && quadAreaShare(quad) <= 0.99) {
@@ -2063,7 +2144,9 @@
           ? "The card was sideways, so it has been turned upright and the frame pulled in slightly to trim the border. If the orientation is wrong, tap Rotate. Dragging a corner brings up a magnifier."
           : "Corners found, frame pulled in slightly to trim the border. Drag any corner to fine-tune — a magnifier helps you line it up.");
       } else {
-        finishDetect(null, "Could not find the corners automatically — drag the four handles onto the card corners; a magnifier appears while you drag. Filling the frame against a clean background works best.");
+        finishDetect(defaultQuad(state.imgW, state.imgH),
+          "No card detected in this photo. Retake it with the card flat on a plain surface, filling the frame — or choose another image. You can also drag the corners manually instead.",
+          true);
       }
     }
 
@@ -2076,7 +2159,8 @@
         state.imgW = canvas.width;
         state.imgH = canvas.height;
         state.displayUrl = displayDataUrl(canvas);
-        state.quad = DEFAULT_QUAD.slice();
+        state.quad = defaultQuad(canvas.width, canvas.height);
+        setNoCardUI(false);
         state.warpedBlob = null;
         state.warpedCanvas = null;
         state.autoName = "";
@@ -2119,6 +2203,23 @@
       setDetectUI(false);
       showStage("pick");
       openCamera();
+    });
+    $("btn-nocard-retake").addEventListener("click", function () {
+      state.detectToken++;
+      state.detecting = false;
+      setDetectUI(false);
+      showStage("pick");
+      openCamera();
+    });
+    $("btn-nocard-album").addEventListener("click", function () {
+      // Stay on this stage: cancelling the picker returns to the
+      // no-card options, choosing a photo resets everything.
+      openAlbum();
+    });
+    $("btn-nocard-manual").addEventListener("click", function () {
+      setNoCardUI(false);
+      $("adjust-notice").textContent =
+        "Drag the four handles onto the card corners — a magnifier appears while you drag. Tighten / widen and Rotate work too.";
     });
 
     /* ---- label & save ---- */
@@ -2300,7 +2401,13 @@
       startNameOcr(warped);
     }
     $("btn-to-label").addEventListener("click", function () {
-      if (state.detecting) return;
+      // Never a dead button: tapping during detection cancels it and
+      // proceeds with the frame as shown.
+      if (state.detecting) {
+        state.detectToken++;
+        state.detecting = false;
+        setDetectUI(false);
+      }
       try { enterLabelStage(); }
       catch (e) { $("adjust-notice").textContent = e.message || "Cropping failed — adjust the four corners and try again"; }
     });
