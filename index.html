@@ -454,6 +454,17 @@
     function $(id) { return document.getElementById(id); }
     function clamp01(v) { return Math.min(1, Math.max(0, v)); }
 
+    // GoatCounter usage events: fixed names only, no personal data.
+    // Guarded so a blocked/not-yet-loaded analytics script never
+    // breaks scanning or saving.
+    function countEvent(name) {
+      try {
+        if (window.goatcounter && typeof window.goatcounter.count === "function") {
+          window.goatcounter.count({ path: name, event: true });
+        }
+      } catch (e) { /* analytics is best-effort */ }
+    }
+
     /* ---------------- quad helpers ---------------- */
 
     // Scale a quad about its centroid. factor < 1 pulls every edge inward.
@@ -2078,6 +2089,7 @@
         $("adjust-notice").textContent = "";
         showStage("adjust");
         renderQuad();
+        countEvent("scan-photo");
         var token = ++state.detectToken;
         runDetection(token);
       } catch (e) {
@@ -2328,6 +2340,7 @@
     }
 
     function recordSaved(label) {
+      countEvent("card-saved");
       state.sessionLabels.push(label);
       state.lastSaved = { label: label, blob: state.warpedBlob, url: state.warpedUrl };
       updateSessionCount();
@@ -2360,7 +2373,8 @@
     // next photo. Deliberately no recordSaved(), so the saved counter
     // and session list are untouched. The warped image URL is released
     // unless it is also the last saved card's (re-save from done stage).
-    function skipCurrent(openPicker) {
+    function skipCurrent(openPicker, countSkip) {
+      if (countSkip !== false) countEvent("card-skipped");
       if (state.warpedUrl &&
           (!state.lastSaved || state.lastSaved.url !== state.warpedUrl)) {
         URL.revokeObjectURL(state.warpedUrl);
@@ -2405,9 +2419,11 @@
     });
     $("btn-overlay-skip").addEventListener("click", function () {
       // Don't record this card as saved; just move on to the next photo.
+      // Re-saving an already-saved card (record=false) is not a skip.
+      var wasUnsaved = !state.pendingOverlay || state.pendingOverlay.record;
       state.pendingOverlay = null;
       $("save-overlay").classList.add("hidden");
-      skipCurrent(openCamera);
+      skipCurrent(openCamera, wasUnsaved);
     });
     $("btn-overlay-done").addEventListener("click", function () {
       finishOverlay(openCamera);
@@ -2590,5 +2606,6 @@
     updateSessionCount();
     showStage("pick");
     </script>
+    <script data-goatcounter="https://manted.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
   </body>
 </html>
